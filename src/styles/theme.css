@@ -1,0 +1,40 @@
+:root,
+[data-theme="light"] {
+  --bg-main: #ffffff;
+  --bg-card: #f4f4f5;
+  --border-color: #e4e4e7;
+  --text-primary: #09090b;
+  --text-secondary: #52525b;
+  --btn-primary-bg: #09090b;
+  --btn-primary-text: #ffffff;
+  --slot-available-bg: #facc15;
+  --slot-available-text: #09090b;
+  --slot-force-border: #f97316;
+  --slot-disabled-text: #a1a1aa;
+}
+
+[data-theme="anthracite"] {
+  --bg-main: #1c1e22;
+  --bg-card: #262930;
+  --border-color: #363a43;
+  --text-primary: #ffffff;
+  --text-secondary: #a1a1aa;
+  --btn-primary-bg: #ffffff;
+  --btn-primary-text: #1c1e22;
+  --slot-available-bg: #facc15;
+  --slot-available-text: #09090b;
+  --slot-force-border: #f97316;
+  --slot-disabled-text: #52525b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, sans-serif;
+  margin: 0;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
