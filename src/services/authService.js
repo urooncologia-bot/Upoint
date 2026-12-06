@@ -1,12 +1,27 @@
 import { supabase } from './supabaseClient';
 
-const INTERNAL_DOMAIN = '@upoint.reparto.local';
+export async function loginWithUsername(identifier, password) {
+  const cleanInput = identifier.trim().toLowerCase();
+  let emailToUse = cleanInput;
 
-export async function loginWithUsername(username, password) {
-  const cleanUser = username.trim().toLowerCase();
-  const email = cleanUser.includes('@') ? cleanUser : `${cleanUser}${INTERNAL_DOMAIN}`;
+  // Se l'utente non ha inserito '@', risale all'email tramite lo username
+  if (!cleanInput.includes('@')) {
+    const { data: foundEmail, error: rpcError } = await supabase.rpc(
+      'get_email_by_username',
+      { p_username: cleanInput }
+    );
 
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (rpcError || !foundEmail) {
+      throw new Error('Username non trovato.');
+    }
+    emailToUse = foundEmail;
+  }
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: emailToUse,
+    password,
+  });
+
   if (error) throw error;
 
   return fetchUserProfile(data.user.id);
