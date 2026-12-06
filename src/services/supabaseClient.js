@@ -99,3 +99,12 @@ export async function toggleScheduled(appointmentId, isScheduled) {
 
   if (error) throw error;
 }
+
+export async function deleteAppointment(appointmentId) {
+  const { error } = await supabase
+    .from('appointments')
+    .delete()
+    .eq('id', appointmentId);
+
+  if (error) throw error;
+}
