@@ -8,7 +8,11 @@ const PRESETS = [
   'Urgenza / Nota',
 ];
 
+const ROLES_CAN_SEND = ['CEO', 'Medico Master', 'Infermiere Master', 'Infermiere'];
+
 export default function AlertsView({ profile, onRefreshCount }) {
+  const canSendAlerts = ROLES_CAN_SEND.includes(profile?.role);
+
   const [doctors, setDoctors] = useState([]);
   const [received, setReceived] = useState([]);
   const [sent, setSent] = useState([]);
@@ -69,6 +73,7 @@ export default function AlertsView({ profile, onRefreshCount }) {
 
   async function handleSend(e) {
     e.preventDefault();
+    if (!canSendAlerts) return;
     if (!recipientId) {
       setErrorMsg('Seleziona un medico destinatario.');
       return;
@@ -105,73 +110,75 @@ export default function AlertsView({ profile, onRefreshCount }) {
 
   return (
     <div>
-      {/* INVIA NUOVO ALERT */}
-      <div className="up-card">
-        <h3 style={{ marginTop: 0 }}>Invia Alert a un Medico</h3>
-        <p className="up-muted" style={{ marginBottom: 14 }}>
-          Nota: per le impegnative mancanti, l&apos;alert parte già in automatico al medico che ha prenotato quando premi &quot;Manca impegnativa&quot; sulla visita.
-        </p>
-        <form onSubmit={handleSend} className="up-form">
-          <label className="up-label">
-            Medico destinatario
-            <select
-              className="up-select"
-              value={recipientId}
-              onChange={(e) => setRecipientId(e.target.value)}
-              required
-            >
-              {doctors.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.full_name || d.username} ({d.role})
-                </option>
-              ))}
-            </select>
-          </label>
+      {/* INVIA NUOVO ALERT (solo CEO, Medico Master, Infermiere Master, Infermiere) */}
+      {canSendAlerts && (
+        <div className="up-card">
+          <h3 style={{ marginTop: 0 }}>Invia Alert a un Medico</h3>
+          <p className="up-muted" style={{ marginBottom: 14 }}>
+            Nota: per le impegnative mancanti, l&apos;alert parte già in automatico al medico che ha prenotato quando premi &quot;Manca impegnativa&quot; sulla visita.
+          </p>
+          <form onSubmit={handleSend} className="up-form">
+            <label className="up-label">
+              Medico destinatario
+              <select
+                className="up-select"
+                value={recipientId}
+                onChange={(e) => setRecipientId(e.target.value)}
+                required
+              >
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.full_name || d.username} ({d.role})
+                  </option>
+                ))}
+              </select>
+            </label>
 
-          <div>
-            <span className="up-label" style={{ marginBottom: 6 }}>Motivo rapido</span>
-            <div className="day-pills">
-              {PRESETS.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className={`day-pill ${alertType === p ? 'active' : ''}`}
-                  onClick={() => setAlertType(p)}
-                >
-                  {p}
-                </button>
-              ))}
+            <div>
+              <span className="up-label" style={{ marginBottom: 6 }}>Motivo rapido</span>
+              <div className="day-pills">
+                {PRESETS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className={`day-pill ${alertType === p ? 'active' : ''}`}
+                    onClick={() => setAlertType(p)}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
 
-          <label className="up-label">
-            Paziente (opzionale)
-            <input
-              className="up-input"
-              placeholder="es. Rossi Mario"
-              value={patientName}
-              onChange={(e) => setPatientName(e.target.value)}
-            />
-          </label>
+            <label className="up-label">
+              Paziente (opzionale)
+              <input
+                className="up-input"
+                placeholder="es. Rossi Mario"
+                value={patientName}
+                onChange={(e) => setPatientName(e.target.value)}
+              />
+            </label>
 
-          <label className="up-label">
-            Nota breve (opzionale)
-            <input
-              className="up-input"
-              placeholder="es. Manca impegnativa per visita di mercoledì"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-            />
-          </label>
+            <label className="up-label">
+              Nota breve (opzionale)
+              <input
+                className="up-input"
+                placeholder="es. Manca impegnativa per visita di mercoledì"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+              />
+            </label>
 
-          {errorMsg && <div className="up-alert error">{errorMsg}</div>}
-          {feedback && <div className="up-alert success">{feedback}</div>}
+            {errorMsg && <div className="up-alert error">{errorMsg}</div>}
+            {feedback && <div className="up-alert success">{feedback}</div>}
 
-          <button type="submit" className="up-btn danger full" disabled={sending}>
-            {sending ? 'Invio...' : 'Invia Alert'}
-          </button>
-        </form>
-      </div>
+            <button type="submit" className="up-btn danger full" disabled={sending}>
+              {sending ? 'Invio...' : 'Invia Alert'}
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* ALERT RICEVUTI DA GESTIRE */}
       <div className="up-card">
@@ -209,8 +216,8 @@ export default function AlertsView({ profile, onRefreshCount }) {
         ))}
       </div>
 
-      {/* ULTIMI ALERT INVIATI */}
-      {sent.length > 0 && (
+      {/* ULTIMI ALERT INVIATI (solo per chi può inviarli) */}
+      {canSendAlerts && sent.length > 0 && (
         <div className="up-card">
           <h3 style={{ marginTop: 0 }}>Ultimi Alert inviati</h3>
           {sent.map((a) => (
