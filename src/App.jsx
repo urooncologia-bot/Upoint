@@ -215,18 +215,28 @@ export default function App() {
 
   return (
     <div className="up-shell">
+      {/* BARRA IN ALTO MOBILE: Logo a sinistra, Agenda + Esci in alto a destra */}
       <header className="up-topbar">
         <div className="up-topbar-title">
           <UpointLogo size="small" />
           <span className="up-badge-role">{profile.role}</span>
         </div>
-        <button
-          className="up-btn outline"
-          style={{ padding: '6px 12px', fontSize: 13 }}
-          onClick={handleLogout}
-        >
-          Esci
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            className={`up-btn ${activeTab === 'agenda' && !selectedClinic && !bookingContext ? 'primary' : 'outline'}`}
+            style={{ padding: '6px 10px', fontSize: 13 }}
+            onClick={() => openTab('agenda')}
+          >
+            📅 Agenda
+          </button>
+          <button
+            className="up-btn outline"
+            style={{ padding: '6px 10px', fontSize: 13 }}
+            onClick={handleLogout}
+          >
+            Esci
+          </button>
+        </div>
       </header>
 
       <main className="up-main">
@@ -483,7 +493,7 @@ export default function App() {
         </button>
 
         <button
-          className={`nav-item ${activeTab === 'agenda' ? 'active' : ''}`}
+          className={`nav-item desktop-only ${activeTab === 'agenda' ? 'active' : ''}`}
           onClick={() => openTab('agenda')}
         >
           <span>📅</span>
