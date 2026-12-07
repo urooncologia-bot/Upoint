@@ -4,6 +4,7 @@ import { formatDateISO, formatDateIT } from '../engine/scheduling';
 
 export default function ClinicDayView({
   clinic,
+  profile,
   onBack,
   onNewBookingInClinic,
   onBookFollowUp,
@@ -13,6 +14,10 @@ export default function ClinicDayView({
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState(null);
+
+  // Stato per il pulsante Conferma: { apptId, action: 'scheduled' | 'missing_impegnativa' }
+  const [pendingAction, setPendingAction] = useState(null);
+  const [savingAction, setSavingAction] = useState(false);
 
   useEffect(() => {
     loadAppointments();
@@ -36,10 +41,16 @@ export default function ClinicDayView({
     d.setDate(d.getDate() + delta);
     setSelectedDate(formatDateISO(d));
     setExpandedId(null);
+    setPendingAction(null);
   }
 
-  async function toggleField(appt, field) {
+  async function confirmPendingAction(appt) {
+    if (!pendingAction) return;
+    setSavingAction(true);
+
+    const field = pendingAction.action;
     const newValue = !appt[field];
+
     await supabase
       .from('appointments')
       .update({ [field]: newValue })
@@ -48,6 +59,21 @@ export default function ClinicDayView({
     setAppointments((prev) =>
       prev.map((a) => (a.id === appt.id ? { ...a, [field]: newValue } : a))
     );
+
+    // Se confermata "Impegnativa mancante", invia l'alert al medico prescrittore
+    if (field === 'missing_impegnativa' && newValue && appt.created_by) {
+      await supabase.from('alerts').insert({
+        sender_id: profile.id,
+        recipient_id: appt.created_by,
+        patient_name: `${appt.patient_last_name} ${appt.patient_first_name}`,
+        alert_type: 'Impegnativa mancante',
+        message: `Devi fare impegnativa per ${clinic.name} per il sig. ${appt.patient_last_name} ${appt.patient_first_name} (visita del ${formatDateIT(appt.appointment_date)})`,
+      });
+    }
+
+    setPendingAction(null);
+    setSavingAction(false);
+    if (onRefreshCounts) onRefreshCounts();
   }
 
   async function handleDelete(apptId) {
@@ -59,7 +85,6 @@ export default function ClinicDayView({
 
   return (
     <div>
-      {/* INTESTAZIONE STANZA */}
       <div className="up-card" style={{ borderTop: `5px solid ${clinic.color}` }}>
         <div className="patient-header" style={{ marginBottom: 12 }}>
           <div>
@@ -82,7 +107,6 @@ export default function ClinicDayView({
           </div>
         </div>
 
-        {/* NAVIGAZIONE GIORNI */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button className="up-btn outline" onClick={() => shiftDay(-1)}>
             &larr;
@@ -100,7 +124,6 @@ export default function ClinicDayView({
         </div>
       </div>
 
-      {/* LISTA PAZIENTI */}
       {loading && <p className="up-muted" style={{ textAlign: 'center' }}>Caricamento...</p>}
 
       {!loading && appointments.length === 0 && (
@@ -112,12 +135,17 @@ export default function ClinicDayView({
       {!loading &&
         appointments.map((appt) => {
           const isOpen = expandedId === appt.id;
+          const isPendingThis = pendingAction?.apptId === appt.id;
+
           return (
             <div key={appt.id} className="patient-row">
               <div
                 className="patient-header"
                 style={{ cursor: 'pointer' }}
-                onClick={() => setExpandedId(isOpen ? null : appt.id)}
+                onClick={() => {
+                  setExpandedId(isOpen ? null : appt.id);
+                  setPendingAction(null);
+                }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span className="patient-time">{appt.appointment_time.slice(0, 5)}</span>
@@ -141,7 +169,7 @@ export default function ClinicDayView({
               </div>
 
               {isOpen && (
-                <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ borderTop: '1px solid #27272a', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {(appt.patient_dob || appt.patient_phone) && (
                     <div className="up-muted" style={{ fontSize: 13 }}>
                       {appt.patient_dob && <span>Nato il: {formatDateIT(appt.patient_dob)} </span>}
@@ -149,7 +177,6 @@ export default function ClinicDayView({
                     </div>
                   )}
 
-                  {/* TASTO RAPIDO CONTROLLO IN 3 TOCCHI */}
                   <button
                     className="up-btn primary full"
                     onClick={() => onBookFollowUp(clinic, appt)}
@@ -157,27 +184,57 @@ export default function ClinicDayView({
                     Prenota controllo successivo
                   </button>
 
-                  {/* SPUNTE INFERMIERE / SEGRETERIA */}
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      className={`up-btn ${appt.scheduled ? 'primary' : 'outline'}`}
-                      style={{ flex: 1, fontSize: 13 }}
-                      onClick={() => toggleField(appt, 'scheduled')}
-                    >
-                      {appt.scheduled ? '✓ Schedulato' : 'Segna Schedulato'}
-                    </button>
-                    <button
-                      className={`up-btn ${appt.missing_impegnativa ? 'danger' : 'outline'}`}
-                      style={{ flex: 1, fontSize: 13 }}
-                      onClick={() => toggleField(appt, 'missing_impegnativa')}
-                    >
-                      {appt.missing_impegnativa ? '! Impegnativa mancante' : 'Impegnativa OK'}
-                    </button>
-                  </div>
+                  {!isPendingThis ? (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        className={`up-btn ${appt.scheduled ? 'primary' : 'outline'}`}
+                        style={{ flex: 1, fontSize: 13 }}
+                        onClick={() => setPendingAction({ apptId: appt.id, action: 'scheduled' })}
+                      >
+                        {appt.scheduled ? '✓ Schedulato' : 'Segna Schedulato'}
+                      </button>
+                      <button
+                        className={`up-btn ${appt.missing_impegnativa ? 'danger' : 'outline'}`}
+                        style={{ flex: 1, fontSize: 13 }}
+                        onClick={() => setPendingAction({ apptId: appt.id, action: 'missing_impegnativa' })}
+                      >
+                        {appt.missing_impegnativa ? '! Impegnativa mancante' : 'Manca impegnativa'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="up-alert error" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <span>
+                        {pendingAction.action === 'scheduled'
+                          ? appt.scheduled
+                            ? 'Rimuovere lo stato Schedulato?'
+                            : 'Confermi di segnare questa visita come Schedulata?'
+                          : appt.missing_impegnativa
+                          ? 'Segnare l’impegnativa come presente?'
+                          : `Confermi? Verrà inviato un alert al medico: "Devi fare impegnativa per ${clinic.name} per il sig. ${appt.patient_last_name} ${appt.patient_first_name}".`}
+                      </span>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          className="up-btn primary"
+                          style={{ flex: 1, fontSize: 13 }}
+                          disabled={savingAction}
+                          onClick={() => confirmPendingAction(appt)}
+                        >
+                          {savingAction ? 'Salvataggio...' : 'Conferma'}
+                        </button>
+                        <button
+                          className="up-btn outline"
+                          style={{ fontSize: 13 }}
+                          onClick={() => setPendingAction(null)}
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <button
                     className="up-link-btn"
-                    style={{ color: '#dc2626', alignSelf: 'flex-end' }}
+                    style={{ color: '#fca5a5', alignSelf: 'flex-end' }}
                     onClick={() => handleDelete(appt.id)}
                   >
                     Elimina visita
