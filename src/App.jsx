@@ -1,258 +1,349 @@
-import { useEffect, useMemo, useState } from 'react';
-import './styles/theme.css';
-import Header from './components/Header';
+import React, { useState, useEffect } from 'react';
+import { supabase } from './services/supabaseClient';
+import { formatDateISO, formatDateIT } from './engine/scheduling';
 import Login from './components/Login';
-import DoctorReminders from './components/DoctorReminders';
-import BookingForm from './components/BookingForm';
-import MonthlyCalendar from './components/MonthlyCalendar';
-import AgendaView from './components/AgendaView';
-import { PATHWAYS } from './engine/pathwaysConfig';
-import { getFollowupWindow } from './engine/followupWindow';
-import { getPermissions } from './engine/permissions';
-import { getCurrentSessionProfile, logout } from './services/authService';
-import {
-  fetchActiveAppointments,
-  fetchDoctorReminders,
-  createAppointment,
-  toggleMissingRequest,
-  toggleScheduled,
-  deleteAppointment,
-} from './services/supabaseClient';
-
-const EMPTY_FORM = {
-  firstName: '',
-  lastName: '',
-  birthDate: '',
-  pathwayId: '',
-  presetId: '',
-};
+import HomeGrid from './components/HomeGrid';
+import BookingFlow from './components/BookingFlow';
+import ClinicDayView from './components/ClinicDayView';
+import AdminPanel from './components/AdminPanel';
+import './styles/upoint.css';
 
 export default function App() {
+  const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [checkingAuth, setCheckingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState('book');
+  const [loadingAuth, setLoadingAuth] = useState(true);
 
-  const [formData, setFormData] = useState(EMPTY_FORM);
-  const [appointments, setAppointments] = useState([]);
-  const [reminders, setReminders] = useState([]);
-  const [feedback, setFeedback] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [clinics, setClinics] = useState([]);
+  const [todayCounts, setTodayCounts] = useState({});
+  const [unscheduled, setUnscheduled] = useState([]);
 
-  const permissions = useMemo(() => getPermissions(profile), [profile]);
+  // Navigazione principale: 'home' | 'queue' | 'admin' | 'profile'
+  const [activeTab, setActiveTab] = useState('home');
+  const [selectedClinic, setSelectedClinic] = useState(null);
+  const [bookingContext, setBookingContext] = useState(null); // { clinic, patient }
 
-  const loadData = async (currentProfile) => {
-    if (!currentProfile) return;
-    try {
-      const [list, doctorReminders] = await Promise.all([
-        fetchActiveAppointments(),
-        currentProfile.role === 'medico'
-          ? fetchDoctorReminders(currentProfile.id)
-          : Promise.resolve([]),
-      ]);
-      setAppointments(list);
-      setReminders(doctorReminders);
-    } catch (err) {
-      setFeedback(`Errore caricamento dati: ${err.message}`);
-    }
-  };
+  // Cambio password nel profilo
+  const [newPassword, setNewPassword] = useState('');
+  const [pwdMsg, setPwdMsg] = useState('');
 
   useEffect(() => {
-    getCurrentSessionProfile()
-      .then((userProfile) => {
-        if (userProfile) {
-          setProfile(userProfile);
-          setActiveTab(getPermissions(userProfile).defaultTab);
-          loadData(userProfile);
-        }
-      })
-      .finally(() => setCheckingAuth(false));
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      if (data.session) loadProfile(data.session.user.id);
+      else setLoadingAuth(false);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+      if (newSession) loadProfile(newSession.user.id);
+      else {
+        setProfile(null);
+        setLoadingAuth(false);
+      }
+    });
+
+    return () => listener.subscription.unsubscribe();
   }, []);
 
-  const handleLoginSuccess = (userProfile) => {
-    setProfile(userProfile);
-    setActiveTab(getPermissions(userProfile).defaultTab);
-    setFeedback('');
-    loadData(userProfile);
-  };
+  useEffect(() => {
+    if (profile) {
+      loadClinics();
+      loadTodayCounts();
+      loadUnscheduled();
+    }
+  }, [profile]);
 
-  const handleLogout = async () => {
-    await logout();
-    setProfile(null);
-    setAppointments([]);
-    setReminders([]);
-    setFormData(EMPTY_FORM);
-    setFeedback('');
-  };
+  async function loadProfile(userId) {
+    setLoadingAuth(true);
+    const { data } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .single();
+    setProfile(data || null);
+    setLoadingAuth(false);
+  }
 
-  const selectedPathway = formData.pathwayId ? PATHWAYS[formData.pathwayId] : null;
+  async function loadClinics() {
+    const { data } = await supabase
+      .from('clinics')
+      .select('*')
+      .order('grid_position', { ascending: true });
+    setClinics(data || []);
+  }
 
-  const windowRange = useMemo(() => {
-    if (!formData.presetId) return null;
-    return getFollowupWindow(formData.presetId, new Date());
-  }, [formData.presetId]);
+  async function loadTodayCounts() {
+    const today = formatDateISO(new Date());
+    const { data } = await supabase
+      .from('appointments')
+      .select('clinic_id')
+      .eq('appointment_date', today);
 
-  const handleConfirmSlot = async ({ date, slot, isForced24h }) => {
-    const fullName = `${formData.firstName.trim()} ${formData.lastName.trim()}`.trim();
-    if (!fullName) {
-      setFeedback('Inserisci nome e cognome del paziente prima di confermare.');
+    const counts = {};
+    (data || []).forEach((row) => {
+      counts[row.clinic_id] = (counts[row.clinic_id] || 0) + 1;
+    });
+    setTodayCounts(counts);
+  }
+
+  async function loadUnscheduled() {
+    const { data } = await supabase
+      .from('appointments')
+      .select('*, clinics(name, color)')
+      .eq('scheduled', false)
+      .order('appointment_date', { ascending: true })
+      .order('appointment_time', { ascending: true });
+    setUnscheduled(data || []);
+  }
+
+  async function markScheduled(apptId) {
+    await supabase.from('appointments').update({ scheduled: true }).eq('id', apptId);
+    setUnscheduled((prev) => prev.filter((a) => a.id !== apptId));
+  }
+
+  async function toggleMissingImpegnativa(appt) {
+    const nextVal = !appt.missing_impegnativa;
+    await supabase
+      .from('appointments')
+      .update({ missing_impegnativa: nextVal })
+      .eq('id', appt.id);
+    setUnscheduled((prev) =>
+      prev.map((a) => (a.id === appt.id ? { ...a, missing_impegnativa: nextVal } : a))
+    );
+  }
+
+  async function handlePasswordChange(e) {
+    e.preventDefault();
+    setPwdMsg('');
+    if (newPassword.length < 6) {
+      setPwdMsg('La password deve avere almeno 6 caratteri.');
       return;
     }
-
-    setSaving(true);
-    setFeedback('');
-
-    try {
-      await createAppointment({
-        pathway: selectedPathway,
-        patientName: fullName,
-        birthDate: formData.birthDate,
-        slot,
-        date,
-        isForced24h,
-        userId: profile.id,
-      });
-
-      const dayLabel = date.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
-      const timeLabel = slot ? `ore ${slot.label}` : 'slot extra 24h';
-
-      setFormData(EMPTY_FORM);
-      setFeedback(`Prenotato: ${selectedPathway.name} — ${dayLabel} (${timeLabel})`);
-      await loadData(profile);
-    } catch (err) {
-      setFeedback(`Errore salvataggio: ${err.message}`);
-    } finally {
-      setSaving(false);
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      setPwdMsg('Errore durante il cambio password.');
+    } else {
+      setPwdMsg('Password aggiornata con successo.');
+      setNewPassword('');
     }
-  };
+  }
 
-  const handleToggleMissing = async (id, isMissing, note) => {
-    try {
-      await toggleMissingRequest(id, isMissing, note);
-      await loadData(profile);
-    } catch (err) {
-      setFeedback(`Errore segnalazione: ${err.message}`);
-    }
-  };
+  async function handleLogout() {
+    await supabase.auth.signOut();
+    setSelectedClinic(null);
+    setBookingContext(null);
+    setActiveTab('home');
+  }
 
-  const handleToggleScheduled = async (id, isScheduled) => {
-    try {
-      await toggleScheduled(id, isScheduled);
-      await loadData(profile);
-    } catch (err) {
-      setFeedback(`Errore aggiornamento stato: ${err.message}`);
-    }
-  };
-
-  const handleDelete = async (id) => {
-    try {
-      await deleteAppointment(id);
-      setFeedback('Appuntamento eliminato.');
-      await loadData(profile);
-    } catch (err) {
-      setFeedback(`Errore eliminazione: ${err.message}`);
-    }
-  };
-
-  if (checkingAuth) {
+  if (loadingAuth) {
     return (
-      <div style={{ maxWidth: '480px', margin: '60px auto', textAlign: 'center' }}>
-        Caricamento...
+      <div className="login-page">
+        <p className="up-muted">Caricamento Upoint...</p>
       </div>
     );
   }
 
-  if (!profile) {
-    return <Login onLoginSuccess={handleLoginSuccess} />;
+  if (!session || !profile) {
+    return <Login />;
+  }
+
+  const isAdmin = profile.role === 'CEO' || profile.role === 'Medico Master';
+
+  function openTab(tab) {
+    setActiveTab(tab);
+    setSelectedClinic(null);
+    setBookingContext(null);
+    if (tab === 'home') {
+      loadClinics();
+      loadTodayCounts();
+    }
+    if (tab === 'queue') {
+      loadUnscheduled();
+    }
   }
 
   return (
-    <div style={{ maxWidth: '480px', margin: '0 auto', minHeight: '100vh' }}>
-      <Header role={permissions.role} onLogout={handleLogout} />
-
-      {/* Navigazione tra Prenota e Agenda (solo per chi può prenotare) */}
-      {permissions.canBook && (
-        <nav
-          style={{
-            display: 'flex',
-            gap: '8px',
-            padding: '12px 16px 0',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setActiveTab('book')}
-            style={{
-              flex: 1,
-              height: '42px',
-              borderRadius: '8px',
-              border: '1px solid var(--border-color)',
-              backgroundColor: activeTab === 'book' ? 'var(--btn-primary-bg)' : 'var(--bg-card)',
-              color: activeTab === 'book' ? 'var(--btn-primary-text)' : 'var(--text-primary)',
-              fontWeight: '700',
-              cursor: 'pointer',
-            }}
-          >
-            Prenota
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('agenda')}
-            style={{
-              flex: 1,
-              height: '42px',
-              borderRadius: '8px',
-              border: '1px solid var(--border-color)',
-              backgroundColor: activeTab === 'agenda' ? 'var(--btn-primary-bg)' : 'var(--bg-card)',
-              color: activeTab === 'agenda' ? 'var(--btn-primary-text)' : 'var(--text-primary)',
-              fontWeight: '700',
-              cursor: 'pointer',
-            }}
-          >
-            Agenda
-          </button>
-        </nav>
-      )}
-
-      {/* Banner reminder all'apertura per il medico */}
-      {permissions.role === 'medico' && <DoctorReminders reminders={reminders} />}
-
-      {feedback && (
-        <div
-          style={{
-            margin: '12px 16px 0',
-            padding: '10px 12px',
-            borderRadius: '8px',
-            backgroundColor: 'var(--bg-card)',
-            border: '1px solid var(--border-color)',
-            fontSize: '14px',
-          }}
-        >
-          {feedback}
+    <div className="up-shell">
+      {/* BARRA IN ALTO */}
+      <header className="up-topbar">
+        <div className="up-topbar-title">
+          <h2>Upoint</h2>
+          <span className="up-badge-role">{profile.role}</span>
         </div>
-      )}
+        <span className="up-muted" style={{ fontSize: 13 }}>
+          {profile.full_name || profile.username}
+        </span>
+      </header>
 
-      {activeTab === 'book' && permissions.canBook ? (
-        <>
-          <BookingForm formData={formData} onChange={setFormData} />
-          {selectedPathway && windowRange && !saving && (
-            <MonthlyCalendar
-              key={`${formData.pathwayId}-${formData.presetId}`}
-              pathway={selectedPathway}
-              windowRange={windowRange}
-              existingAppointments={appointments}
-              onConfirmSlot={handleConfirmSlot}
-            />
-          )}
-        </>
-      ) : (
-        <AgendaView
-          appointments={appointments}
-          permissions={permissions}
-          onToggleMissing={handleToggleMissing}
-          onToggleScheduled={handleToggleScheduled}
-          onDelete={handleDelete}
-        />
-      )}
+      {/* CONTENUTO PRINCIPALE */}
+      <main className="up-main">
+        {bookingContext ? (
+          <BookingFlow
+            clinics={clinics}
+            profile={profile}
+            initialClinic={bookingContext.clinic}
+            initialPatient={bookingContext.patient}
+            onCancel={() => setBookingContext(null)}
+            onDone={() => {
+              setBookingContext(null);
+              loadTodayCounts();
+              loadUnscheduled();
+            }}
+          />
+        ) : selectedClinic ? (
+          <ClinicDayView
+            clinic={selectedClinic}
+            onBack={() => {
+              setSelectedClinic(null);
+              loadTodayCounts();
+            }}
+            onNewBookingInClinic={(c) => setBookingContext({ clinic: c, patient: null })}
+            onBookFollowUp={(c, appt) => setBookingContext({ clinic: c, patient: appt })}
+            onRefreshCounts={() => {
+              loadTodayCounts();
+              loadUnscheduled();
+            }}
+          />
+        ) : activeTab === 'home' ? (
+          <HomeGrid
+            clinics={clinics}
+            todayCounts={todayCounts}
+            isAdmin={isAdmin}
+            onOpenClinic={(c) => setSelectedClinic(c)}
+            onStartBooking={(c) => setBookingContext({ clinic: c, patient: null })}
+            onOpenAdmin={() => openTab('admin')}
+          />
+        ) : activeTab === 'queue' ? (
+          <div>
+            <div className="up-card">
+              <h3 style={{ margin: '0 0 4px' }}>Da schedulare ({unscheduled.length})</h3>
+              <p className="up-muted">
+                Nuovi appuntamenti inseriti dai medici ancora da registrare.
+              </p>
+            </div>
+
+            {unscheduled.length === 0 && (
+              <div className="up-card" style={{ textAlign: 'center' }}>
+                <p className="up-muted">Tutto schedulato! Nessuna prenotazione in sospeso.</p>
+              </div>
+            )}
+
+            {unscheduled.map((appt) => (
+              <div key={appt.id} className="patient-row">
+                <div className="patient-header">
+                  <div>
+                    <strong>
+                      {appt.patient_last_name} {appt.patient_first_name}
+                    </strong>
+                    <div className="up-muted" style={{ fontSize: 13 }}>
+                      {appt.clinics?.name} • {formatDateIT(appt.appointment_date)} ore{' '}
+                      {appt.appointment_time.slice(0, 5)}
+                    </div>
+                  </div>
+                  <div className="patient-tags">
+                    {appt.is_extra_slot && <span className="tag extra">EXTRA</span>}
+                    {appt.missing_impegnativa && <span className="tag warn">No impegnativa</span>}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    className="up-btn primary"
+                    style={{ flex: 1, fontSize: 13 }}
+                    onClick={() => markScheduled(appt.id)}
+                  >
+                    ✓ Segna Schedulato
+                  </button>
+                  <button
+                    className={`up-btn ${appt.missing_impegnativa ? 'danger' : 'outline'}`}
+                    style={{ fontSize: 13 }}
+                    onClick={() => toggleMissingImpegnativa(appt)}
+                  >
+                    {appt.missing_impegnativa ? 'Impegnativa mancante' : 'Segnala impegnativa'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : activeTab === 'admin' && isAdmin ? (
+          <AdminPanel
+            clinics={clinics}
+            profile={profile}
+            onRefreshClinics={loadClinics}
+          />
+        ) : (
+          <div className="up-card">
+            <h3 style={{ marginTop: 0 }}>Il tuo Profilo</h3>
+            <p className="up-muted" style={{ marginBottom: 4 }}>
+              <strong>Nome:</strong> {profile.full_name}
+            </p>
+            <p className="up-muted" style={{ marginBottom: 4 }}>
+              <strong>Username:</strong> {profile.username}
+            </p>
+            <p className="up-muted" style={{ marginBottom: 18 }}>
+              <strong>Email:</strong> {profile.email}
+            </p>
+
+            <form onSubmit={handlePasswordChange} className="up-form" style={{ marginBottom: 18 }}>
+              <label className="up-label">
+                Cambia password
+                <input
+                  type="password"
+                  className="up-input"
+                  placeholder="Nuova password (min. 6 caratteri)"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+              </label>
+              {pwdMsg && <div className="up-alert success">{pwdMsg}</div>}
+              <button type="submit" className="up-btn outline full">
+                Aggiorna Password
+              </button>
+            </form>
+
+            <button className="up-btn danger full" onClick={handleLogout}>
+              Esci da Upoint
+            </button>
+          </div>
+        )}
+      </main>
+
+      {/* BARRA DI NAVIGAZIONE IN BASSO */}
+      <nav className="up-bottom-nav">
+        <button
+          className={`nav-item ${activeTab === 'home' && !selectedClinic && !bookingContext ? 'active' : ''}`}
+          onClick={() => openTab('home')}
+        >
+          <span>⊞</span>
+          <span>Home</span>
+        </button>
+
+        <button
+          className={`nav-item ${activeTab === 'queue' ? 'active' : ''}`}
+          onClick={() => openTab('queue')}
+        >
+          <span>✓</span>
+          <span>Da schedulare ({unscheduled.length})</span>
+        </button>
+
+        {isAdmin && (
+          <button
+            className={`nav-item ${activeTab === 'admin' ? 'active' : ''}`}
+            onClick={() => openTab('admin')}
+          >
+            <span>⚙</span>
+            <span>Gestione</span>
+          </button>
+        )}
+
+        <button
+          className={`nav-item ${activeTab === 'profile' ? 'active' : ''}`}
+          onClick={() => openTab('profile')}
+        >
+          <span>●</span>
+          <span>Profilo</span>
+        </button>
+      </nav>
     </div>
   );
 }
