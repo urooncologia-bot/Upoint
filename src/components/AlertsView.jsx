@@ -1,0 +1,223 @@
+import React, { useState, useEffect } from 'react';
+import { supabase } from '../services/supabaseClient';
+
+const PRESETS = [
+  'Impegnativa mancante',
+  'Esami mancanti',
+  'Richiamare paziente',
+  'Urgenza / Nota',
+];
+
+export default function AlertsView({ profile, onRefreshCount }) {
+  const [doctors, setDoctors] = useState([]);
+  const [received, setReceived] = useState([]);
+  const [sent, setSent] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  const [recipientId, setRecipientId] = useState('');
+  const [alertType, setAlertType] = useState(PRESETS[0]);
+  const [patientName, setPatientName] = useState('');
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  useEffect(() => {
+    loadData();
+  }, [profile.id]);
+
+  async function loadData() {
+    setLoading(true);
+    const [{ data: profs }, { data: allAlerts }] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('id, full_name, username, role')
+        .eq('active', true)
+        .order('full_name', { ascending: true }),
+      supabase
+        .from('alerts')
+        .select('*')
+        .or(`recipient_id.eq.${profile.id},sender_id.eq.${profile.id}`)
+        .order('created_at', { ascending: false })
+        .limit(40),
+    ]);
+
+    const profilesList = profs || [];
+    const docs = profilesList.filter((p) =>
+      ['CEO', 'Medico Master', 'Medico'].includes(p.role)
+    );
+    setDoctors(docs);
+    if (!recipientId && docs.length > 0) {
+      setRecipientId(docs[0].id);
+    }
+
+    const nameMap = {};
+    profilesList.forEach((p) => {
+      nameMap[p.id] = p.full_name || p.username;
+    });
+
+    const enriched = (allAlerts || []).map((a) => ({
+      ...a,
+      senderName: nameMap[a.sender_id] || 'Collega',
+      recipientName: nameMap[a.recipient_id] || 'Medico',
+    }));
+
+    setReceived(enriched.filter((a) => a.recipient_id === profile.id && !a.resolved));
+    setSent(enriched.filter((a) => a.sender_id === profile.id).slice(0, 10));
+    setLoading(false);
+  }
+
+  async function handleSend(e) {
+    e.preventDefault();
+    if (!recipientId) return;
+    setSending(true);
+    setFeedback('');
+
+    const { error } = await supabase.from('alerts').insert({
+      sender_id: profile.id,
+      recipient_id: recipientId,
+      patient_name: patientName.trim() || null,
+      alert_type: alertType,
+      message: message.trim() || null,
+    });
+
+    setSending(false);
+    if (!error) {
+      setPatientName('');
+      setMessage('');
+      setFeedback('Alert inviato al medico.');
+      loadData();
+      if (onRefreshCount) onRefreshCount();
+    }
+  }
+
+  async function markResolved(id) {
+    await supabase.from('alerts').update({ resolved: true }).eq('id', id);
+    setReceived((prev) => prev.filter((a) => a.id !== id));
+    if (onRefreshCount) onRefreshCount();
+  }
+
+  return (
+    <div>
+      {/* INVIA NUOVO ALERT */}
+      <div className="up-card">
+        <h3 style={{ marginTop: 0 }}>Invia Alert a un Medico</h3>
+        <form onSubmit={handleSend} className="up-form">
+          <label className="up-label">
+            Medico destinatario
+            <select
+              className="up-select"
+              value={recipientId}
+              onChange={(e) => setRecipientId(e.target.value)}
+              required
+            >
+              {doctors.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.full_name || d.username} ({d.role})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div>
+            <span className="up-label" style={{ marginBottom: 6 }}>Motivo rapido</span>
+            <div className="day-pills">
+              {PRESETS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`day-pill ${alertType === p ? 'active' : ''}`}
+                  onClick={() => setAlertType(p)}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="up-label">
+            Paziente (opzionale)
+            <input
+              className="up-input"
+              placeholder="es. Rossi Mario"
+              value={patientName}
+              onChange={(e) => setPatientName(e.target.value)}
+            />
+          </label>
+
+          <label className="up-label">
+            Nota breve (opzionale)
+            <input
+              className="up-input"
+              placeholder="es. Manca impegnativa per visita di mercoledì"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+            />
+          </label>
+
+          {feedback && <div className="up-alert success">{feedback}</div>}
+
+          <button type="submit" className="up-btn danger full" disabled={sending}>
+            {sending ? 'Invio...' : 'Invia Alert'}
+          </button>
+        </form>
+      </div>
+
+      {/* ALERT RICEVUTI DA GESTIRE */}
+      <div className="up-card">
+        <h3 style={{ marginTop: 0 }}>Alert per te ({received.length})</h3>
+        {loading && <p className="up-muted">Caricamento...</p>}
+        {!loading && received.length === 0 && (
+          <p className="up-muted">Nessun alert in sospeso.</p>
+        )}
+        {received.map((a) => (
+          <div key={a.id} className="patient-row" style={{ marginBottom: 10 }}>
+            <div className="patient-header">
+              <div>
+                <span className="tag warn" style={{ marginBottom: 6, display: 'inline-block' }}>
+                  {a.alert_type}
+                </span>
+                {a.patient_name && (
+                  <div style={{ fontWeight: 700, marginTop: 4 }}>{a.patient_name}</div>
+                )}
+                {a.message && (
+                  <div className="up-muted" style={{ marginTop: 2 }}>{a.message}</div>
+                )}
+                <div className="up-muted" style={{ fontSize: 12, marginTop: 4 }}>
+                  Da: {a.senderName}
+                </div>
+              </div>
+              <button
+                className="up-btn primary"
+                style={{ padding: '8px 12px', fontSize: 13 }}
+                onClick={() => markResolved(a.id)}
+              >
+                ✓ Risolto
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* ULTIMI ALERT INVIATI */}
+      {sent.length > 0 && (
+        <div className="up-card">
+          <h3 style={{ marginTop: 0 }}>Ultimi Alert inviati</h3>
+          {sent.map((a) => (
+            <div key={a.id} className="patient-row" style={{ marginBottom: 8 }}>
+              <div className="patient-header">
+                <div>
+                  <strong>{a.recipientName}</strong> — {a.alert_type}
+                  {a.patient_name && <span className="up-muted"> ({a.patient_name})</span>}
+                  {a.message && <div className="up-muted" style={{ fontSize: 12 }}>{a.message}</div>}
+                </div>
+                <span className={`tag ${a.resolved ? 'done' : 'warn'}`}>
+                  {a.resolved ? 'Risolto' : 'In attesa'}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
