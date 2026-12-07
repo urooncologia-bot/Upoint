@@ -7,6 +7,7 @@ import HomeGrid from './components/HomeGrid';
 import BookingFlow from './components/BookingFlow';
 import ClinicDayView from './components/ClinicDayView';
 import AdminPanel from './components/AdminPanel';
+import AlertsView from './components/AlertsView';
 import './styles/upoint.css';
 
 export default function App() {
@@ -17,10 +18,14 @@ export default function App() {
   const [clinics, setClinics] = useState([]);
   const [todayCounts, setTodayCounts] = useState({});
   const [unscheduled, setUnscheduled] = useState([]);
+  const [myAlerts, setMyAlerts] = useState([]);
 
   const [activeTab, setActiveTab] = useState('home');
   const [selectedClinic, setSelectedClinic] = useState(null);
   const [bookingContext, setBookingContext] = useState(null);
+
+  // Stato conferma per la lista "Da schedulare": { apptId, action: 'scheduled' | 'missing_impegnativa' }
+  const [queuePending, setQueuePending] = useState(null);
 
   const [newPassword, setNewPassword] = useState('');
   const [pwdMsg, setPwdMsg] = useState('');
@@ -49,6 +54,7 @@ export default function App() {
       loadClinics();
       loadTodayCounts();
       loadUnscheduled();
+      loadMyAlerts();
     }
   }, [profile]);
 
@@ -95,20 +101,53 @@ export default function App() {
     setUnscheduled(data || []);
   }
 
-  async function markScheduled(apptId) {
-    await supabase.from('appointments').update({ scheduled: true }).eq('id', apptId);
-    setUnscheduled((prev) => prev.filter((a) => a.id !== apptId));
+  async function loadMyAlerts() {
+    if (!profile) return;
+    const { data } = await supabase
+      .from('alerts')
+      .select('*')
+      .eq('recipient_id', profile.id)
+      .eq('resolved', false)
+      .order('created_at', { ascending: false });
+    setMyAlerts(data || []);
   }
 
-  async function toggleMissingImpegnativa(appt) {
-    const nextVal = !appt.missing_impegnativa;
-    await supabase
-      .from('appointments')
-      .update({ missing_impegnativa: nextVal })
-      .eq('id', appt.id);
-    setUnscheduled((prev) =>
-      prev.map((a) => (a.id === appt.id ? { ...a, missing_impegnativa: nextVal } : a))
-    );
+  async function resolveAlertFromHome(alertId) {
+    await supabase.from('alerts').update({ resolved: true }).eq('id', alertId);
+    setMyAlerts((prev) => prev.filter((a) => a.id !== alertId));
+  }
+
+  async function confirmQueueAction(appt) {
+    if (!queuePending) return;
+
+    if (queuePending.action === 'scheduled') {
+      await supabase.from('appointments').update({ scheduled: true }).eq('id', appt.id);
+      setUnscheduled((prev) => prev.filter((a) => a.id !== appt.id));
+    } else if (queuePending.action === 'missing_impegnativa') {
+      const nextVal = !appt.missing_impegnativa;
+      await supabase
+        .from('appointments')
+        .update({ missing_impegnativa: nextVal })
+        .eq('id', appt.id);
+
+      setUnscheduled((prev) =>
+        prev.map((a) => (a.id === appt.id ? { ...a, missing_impegnativa: nextVal } : a))
+      );
+
+      if (nextVal && appt.created_by) {
+        const clinicName = appt.clinics?.name || 'Ambulatorio';
+        await supabase.from('alerts').insert({
+          sender_id: profile.id,
+          recipient_id: appt.created_by,
+          patient_name: `${appt.patient_last_name} ${appt.patient_first_name}`,
+          alert_type: 'Impegnativa mancante',
+          message: `Devi fare impegnativa per ${clinicName} per il sig. ${appt.patient_last_name} ${appt.patient_first_name} (visita del ${formatDateIT(appt.appointment_date)})`,
+        });
+        loadMyAlerts();
+      }
+    }
+
+    setQueuePending(null);
   }
 
   async function handlePasswordChange(e) {
@@ -152,18 +191,22 @@ export default function App() {
     setActiveTab(tab);
     setSelectedClinic(null);
     setBookingContext(null);
+    setQueuePending(null);
     if (tab === 'home') {
       loadClinics();
       loadTodayCounts();
+      loadMyAlerts();
     }
     if (tab === 'queue') {
       loadUnscheduled();
+    }
+    if (tab === 'alerts') {
+      loadMyAlerts();
     }
   }
 
   return (
     <div className="up-shell">
-      {/* BARRA IN ALTO (visibile solo su smartphone) */}
       <header className="up-topbar">
         <div className="up-topbar-title">
           <UpointLogo size="small" />
@@ -178,7 +221,6 @@ export default function App() {
         </button>
       </header>
 
-      {/* CONTENUTO PRINCIPALE */}
       <main className="up-main">
         {bookingContext ? (
           <BookingFlow
@@ -196,26 +238,68 @@ export default function App() {
         ) : selectedClinic ? (
           <ClinicDayView
             clinic={selectedClinic}
+            profile={profile}
             onBack={() => {
               setSelectedClinic(null);
               loadTodayCounts();
+              loadMyAlerts();
             }}
             onNewBookingInClinic={(c) => setBookingContext({ clinic: c, patient: null })}
             onBookFollowUp={(c, appt) => setBookingContext({ clinic: c, patient: appt })}
             onRefreshCounts={() => {
               loadTodayCounts();
               loadUnscheduled();
+              loadMyAlerts();
             }}
           />
         ) : activeTab === 'home' ? (
-          <HomeGrid
-            clinics={clinics}
-            todayCounts={todayCounts}
-            isAdmin={isAdmin}
-            onOpenClinic={(c) => setSelectedClinic(c)}
-            onStartBooking={(c) => setBookingContext({ clinic: c, patient: null })}
-            onOpenAdmin={() => openTab('admin')}
-          />
+          <div>
+            {/* BANNER ALERT IN EVIDENZA SULLA HOME DEL MEDICO */}
+            {myAlerts.length > 0 && (
+              <div
+                className="up-card"
+                style={{ borderColor: 'rgba(220, 38, 38, 0.6)', background: 'rgba(220, 38, 38, 0.08)' }}
+              >
+                <div className="patient-header" style={{ marginBottom: 10 }}>
+                  <strong style={{ color: '#fca5a5' }}>
+                    ! Hai {myAlerts.length} {myAlerts.length === 1 ? 'segnalazione' : 'segnalazioni'} da gestire
+                  </strong>
+                </div>
+                {myAlerts.map((a) => (
+                  <div
+                    key={a.id}
+                    className="patient-header"
+                    style={{
+                      padding: '8px 0',
+                      borderTop: '1px solid rgba(255,255,255,0.08)',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ fontSize: 14 }}>
+                      <strong>{a.alert_type}:</strong>{' '}
+                      {a.message || a.patient_name}
+                    </div>
+                    <button
+                      className="up-btn primary"
+                      style={{ padding: '6px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+                      onClick={() => resolveAlertFromHome(a.id)}
+                    >
+                      ✓ Fatto
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <HomeGrid
+              clinics={clinics}
+              todayCounts={todayCounts}
+              isAdmin={isAdmin}
+              onOpenClinic={(c) => setSelectedClinic(c)}
+              onStartBooking={(c) => setBookingContext({ clinic: c, patient: null })}
+              onOpenAdmin={() => openTab('admin')}
+            />
+          </div>
         ) : activeTab === 'queue' ? (
           <div>
             <div className="up-card">
@@ -231,43 +315,76 @@ export default function App() {
               </div>
             )}
 
-            {unscheduled.map((appt) => (
-              <div key={appt.id} className="patient-row">
-                <div className="patient-header">
-                  <div>
-                    <strong>
-                      {appt.patient_last_name} {appt.patient_first_name}
-                    </strong>
-                    <div className="up-muted" style={{ fontSize: 13 }}>
-                      {appt.clinics?.name} • {formatDateIT(appt.appointment_date)} ore{' '}
-                      {appt.appointment_time.slice(0, 5)}
+            {unscheduled.map((appt) => {
+              const isPendingThis = queuePending?.apptId === appt.id;
+              return (
+                <div key={appt.id} className="patient-row">
+                  <div className="patient-header">
+                    <div>
+                      <strong>
+                        {appt.patient_last_name} {appt.patient_first_name}
+                      </strong>
+                      <div className="up-muted" style={{ fontSize: 13 }}>
+                        {appt.clinics?.name} • {formatDateIT(appt.appointment_date)} ore{' '}
+                        {appt.appointment_time.slice(0, 5)}
+                      </div>
+                    </div>
+                    <div className="patient-tags">
+                      {appt.is_extra_slot && <span className="tag extra">EXTRA</span>}
+                      {appt.missing_impegnativa && <span className="tag warn">No impegnativa</span>}
                     </div>
                   </div>
-                  <div className="patient-tags">
-                    {appt.is_extra_slot && <span className="tag extra">EXTRA</span>}
-                    {appt.missing_impegnativa && <span className="tag warn">No impegnativa</span>}
-                  </div>
-                </div>
 
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    className="up-btn primary"
-                    style={{ flex: 1, fontSize: 13 }}
-                    onClick={() => markScheduled(appt.id)}
-                  >
-                    ✓ Segna Schedulato
-                  </button>
-                  <button
-                    className={`up-btn ${appt.missing_impegnativa ? 'danger' : 'outline'}`}
-                    style={{ fontSize: 13 }}
-                    onClick={() => toggleMissingImpegnativa(appt)}
-                  >
-                    {appt.missing_impegnativa ? 'Impegnativa mancante' : 'Segnala impegnativa'}
-                  </button>
+                  {!isPendingThis ? (
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        className="up-btn primary"
+                        style={{ flex: 1, fontSize: 13 }}
+                        onClick={() => setQueuePending({ apptId: appt.id, action: 'scheduled' })}
+                      >
+                        ✓ Segna Schedulato
+                      </button>
+                      <button
+                        className={`up-btn ${appt.missing_impegnativa ? 'danger' : 'outline'}`}
+                        style={{ fontSize: 13 }}
+                        onClick={() => setQueuePending({ apptId: appt.id, action: 'missing_impegnativa' })}
+                      >
+                        {appt.missing_impegnativa ? 'Impegnativa mancante' : 'Manca impegnativa'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="up-alert error" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <span>
+                        {queuePending.action === 'scheduled'
+                          ? 'Confermi di segnare questo paziente come Schedulato?'
+                          : appt.missing_impegnativa
+                          ? 'Segnare l’impegnativa come presente?'
+                          : `Confermi? Verrà inviato un alert al medico: "Devi fare impegnativa per ${appt.clinics?.name || 'Ambulatorio'} per il sig. ${appt.patient_last_name} ${appt.patient_first_name}".`}
+                      </span>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          className="up-btn primary"
+                          style={{ flex: 1, fontSize: 13 }}
+                          onClick={() => confirmQueueAction(appt)}
+                        >
+                          Conferma
+                        </button>
+                        <button
+                          className="up-btn outline"
+                          style={{ fontSize: 13 }}
+                          onClick={() => setQueuePending(null)}
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
+        ) : activeTab === 'alerts' ? (
+          <AlertsView profile={profile} onRefreshCount={loadMyAlerts} />
         ) : activeTab === 'admin' && isAdmin ? (
           <AdminPanel
             clinics={clinics}
@@ -311,7 +428,6 @@ export default function App() {
         )}
       </main>
 
-      {/* NAVIGAZIONE: barra in basso su smartphone, sidebar a sinistra su PC */}
       <nav className="up-bottom-nav">
         <div className="desktop-only sidebar-brand">
           <UpointLogo size="small" />
@@ -343,6 +459,21 @@ export default function App() {
         >
           <span>✓</span>
           <span>Da schedulare ({unscheduled.length})</span>
+        </button>
+
+        <button
+          className={`nav-item ${activeTab === 'alerts' ? 'active' : ''}`}
+          onClick={() => openTab('alerts')}
+        >
+          <span>!</span>
+          <span>
+            Alert{' '}
+            {myAlerts.length > 0 && (
+              <span className="tag extra" style={{ marginLeft: 4 }}>
+                {myAlerts.length}
+              </span>
+            )}
+          </span>
         </button>
 
         {isAdmin && (
