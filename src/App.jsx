@@ -169,9 +169,13 @@ export default function App() {
           <UpointLogo size="small" />
           <span className="up-badge-role">{profile.role}</span>
         </div>
-        <span className="up-muted" style={{ fontSize: 13 }}>
-          {profile.full_name || profile.username}
-        </span>
+        <button
+          className="up-btn outline"
+          style={{ padding: '6px 12px', fontSize: 13 }}
+          onClick={handleLogout}
+        >
+          Esci
+        </button>
       </header>
 
       {/* CONTENUTO PRINCIPALE */}
@@ -357,6 +361,14 @@ export default function App() {
         >
           <span>●</span>
           <span>Profilo</span>
+        </button>
+
+        <button
+          className="desktop-only up-btn outline full"
+          style={{ marginTop: 'auto', borderColor: 'rgba(220, 38, 38, 0.45)', color: '#fca5a5' }}
+          onClick={handleLogout}
+        >
+          Esci da Upoint
         </button>
       </nav>
     </div>
