@@ -8,6 +8,7 @@ import BookingFlow from './components/BookingFlow';
 import ClinicDayView from './components/ClinicDayView';
 import AdminPanel from './components/AdminPanel';
 import AlertsView from './components/AlertsView';
+import DayOverview from './components/DayOverview';
 import './styles/upoint.css';
 
 export default function App() {
@@ -20,13 +21,13 @@ export default function App() {
   const [unscheduled, setUnscheduled] = useState([]);
   const [myAlerts, setMyAlerts] = useState([]);
 
+  // 'home' | 'today' | 'agenda' | 'queue' | 'alerts' | 'admin' | 'profile'
   const [activeTab, setActiveTab] = useState('home');
   const [selectedClinic, setSelectedClinic] = useState(null);
+  const [selectedClinicDate, setSelectedClinicDate] = useState(null);
   const [bookingContext, setBookingContext] = useState(null);
 
-  // Stato conferma per la lista "Da schedulare": { apptId, action: 'scheduled' | 'missing_impegnativa' }
   const [queuePending, setQueuePending] = useState(null);
-
   const [newPassword, setNewPassword] = useState('');
   const [pwdMsg, setPwdMsg] = useState('');
 
@@ -169,6 +170,7 @@ export default function App() {
   async function handleLogout() {
     await supabase.auth.signOut();
     setSelectedClinic(null);
+    setSelectedClinicDate(null);
     setBookingContext(null);
     setActiveTab('home');
   }
@@ -190,6 +192,7 @@ export default function App() {
   function openTab(tab) {
     setActiveTab(tab);
     setSelectedClinic(null);
+    setSelectedClinicDate(null);
     setBookingContext(null);
     setQueuePending(null);
     if (tab === 'home') {
@@ -203,6 +206,11 @@ export default function App() {
     if (tab === 'alerts') {
       loadMyAlerts();
     }
+  }
+
+  function openClinicAtDate(clinic, isoDate = null) {
+    setSelectedClinic(clinic);
+    setSelectedClinicDate(isoDate);
   }
 
   return (
@@ -239,8 +247,10 @@ export default function App() {
           <ClinicDayView
             clinic={selectedClinic}
             profile={profile}
+            initialDate={selectedClinicDate}
             onBack={() => {
               setSelectedClinic(null);
+              setSelectedClinicDate(null);
               loadTodayCounts();
               loadMyAlerts();
             }}
@@ -254,7 +264,6 @@ export default function App() {
           />
         ) : activeTab === 'home' ? (
           <div>
-            {/* BANNER ALERT IN EVIDENZA SULLA HOME DEL MEDICO */}
             {myAlerts.length > 0 && (
               <div
                 className="up-card"
@@ -295,11 +304,23 @@ export default function App() {
               clinics={clinics}
               todayCounts={todayCounts}
               isAdmin={isAdmin}
-              onOpenClinic={(c) => setSelectedClinic(c)}
+              onOpenClinic={(c) => openClinicAtDate(c, null)}
               onStartBooking={(c) => setBookingContext({ clinic: c, patient: null })}
               onOpenAdmin={() => openTab('admin')}
             />
           </div>
+        ) : activeTab === 'today' ? (
+          <DayOverview
+            mode="today"
+            clinics={clinics}
+            onOpenClinicAtDate={openClinicAtDate}
+          />
+        ) : activeTab === 'agenda' ? (
+          <DayOverview
+            mode="agenda"
+            clinics={clinics}
+            onOpenClinicAtDate={openClinicAtDate}
+          />
         ) : activeTab === 'queue' ? (
           <div>
             <div className="up-card">
@@ -454,11 +475,27 @@ export default function App() {
         </button>
 
         <button
+          className={`nav-item ${activeTab === 'today' ? 'active' : ''}`}
+          onClick={() => openTab('today')}
+        >
+          <span>☀</span>
+          <span>Oggi</span>
+        </button>
+
+        <button
+          className={`nav-item ${activeTab === 'agenda' ? 'active' : ''}`}
+          onClick={() => openTab('agenda')}
+        >
+          <span>📅</span>
+          <span>Agenda</span>
+        </button>
+
+        <button
           className={`nav-item ${activeTab === 'queue' ? 'active' : ''}`}
           onClick={() => openTab('queue')}
         >
           <span>✓</span>
-          <span>Da schedulare ({unscheduled.length})</span>
+          <span>Coda ({unscheduled.length})</span>
         </button>
 
         <button
@@ -467,12 +504,7 @@ export default function App() {
         >
           <span>!</span>
           <span>
-            Alert{' '}
-            {myAlerts.length > 0 && (
-              <span className="tag extra" style={{ marginLeft: 4 }}>
-                {myAlerts.length}
-              </span>
-            )}
+            Alert{myAlerts.length > 0 ? ` (${myAlerts.length})` : ''}
           </span>
         </button>
 
@@ -487,7 +519,7 @@ export default function App() {
         )}
 
         <button
-          className={`nav-item ${activeTab === 'profile' ? 'active' : ''}`}
+          className={`nav-item desktop-only ${activeTab === 'profile' ? 'active' : ''}`}
           onClick={() => openTab('profile')}
         >
           <span>●</span>
