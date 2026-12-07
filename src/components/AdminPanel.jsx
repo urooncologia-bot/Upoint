@@ -18,10 +18,12 @@ const COLOR_PRESETS = [
 ];
 
 const ROLES = ['CEO', 'Medico Master', 'Medico', 'Infermiere Master', 'Infermiere'];
+const APP_URL = 'https://upoint-urooncologia.vercel.app/';
 
 export default function AdminPanel({ clinics, profile, onRefreshClinics }) {
   const isCEO = profile?.role === 'CEO';
-  const [tab, setTab] = useState('clinics'); // 'clinics' | 'closures' | 'users'
+  const [tab, setTab] = useState('clinics'); // 'clinics' | 'closures' | 'users' | 'qr'
+  const [copied, setCopied] = useState(false);
 
   // Stato form Ambulatorio
   const [editingId, setEditingId] = useState(null);
@@ -170,20 +172,32 @@ export default function AdminPanel({ clinics, profile, onRefreshClinics }) {
     setUsers((prev) => prev.map((u) => (u.id === uid ? { ...u, ...updates } : u)));
   }
 
+  async function handleCopyLink() {
+    try {
+      await navigator.clipboard.writeText(APP_URL);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=16&data=${encodeURIComponent(APP_URL)}`;
+
   return (
     <div>
       {/* MENU SEZIONI */}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
         <button
           className={`up-btn ${tab === 'clinics' ? 'primary' : 'outline'}`}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 100 }}
           onClick={() => setTab('clinics')}
         >
           Ambulatori
         </button>
         <button
           className={`up-btn ${tab === 'closures' ? 'primary' : 'outline'}`}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 100 }}
           onClick={() => setTab('closures')}
         >
           Chiusure
@@ -191,12 +205,19 @@ export default function AdminPanel({ clinics, profile, onRefreshClinics }) {
         {isCEO && (
           <button
             className={`up-btn ${tab === 'users' ? 'primary' : 'outline'}`}
-            style={{ flex: 1 }}
+            style={{ flex: 1, minWidth: 100 }}
             onClick={() => setTab('users')}
           >
             Utenti & Extra
           </button>
         )}
+        <button
+          className={`up-btn ${tab === 'qr' ? 'primary' : 'outline'}`}
+          style={{ flex: 1, minWidth: 100 }}
+          onClick={() => setTab('qr')}
+        >
+          QR Code
+        </button>
       </div>
 
       {/* TAB 1: AMBULATORI */}
@@ -231,7 +252,7 @@ export default function AdminPanel({ clinics, profile, onRefreshClinics }) {
                         height: 34,
                         borderRadius: '50%',
                         background: c,
-                        border: color === c ? '3px solid #0f172a' : '2px solid #ffffff',
+                        border: color === c ? '3px solid #facc15' : '2px solid #27272a',
                         cursor: 'pointer',
                       }}
                     />
@@ -312,7 +333,6 @@ export default function AdminPanel({ clinics, profile, onRefreshClinics }) {
             </form>
           </div>
 
-          {/* ELENCO AMBULATORI ESISTENTI */}
           {clinics.map((c) => (
             <div key={c.id} className="patient-row">
               <div className="patient-header">
@@ -385,7 +405,7 @@ export default function AdminPanel({ clinics, profile, onRefreshClinics }) {
               <p className="up-muted">Nessuna forzatura / extra slot registrata finora.</p>
             ) : (
               extraStats.map((s) => (
-                <div key={s.name} className="patient-header" style={{ padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}>
+                <div key={s.name} className="patient-header" style={{ padding: '6px 0', borderBottom: '1px solid #27272a' }}>
                   <span>{s.name}</span>
                   <span className="tag extra">{s.count} extra</span>
                 </div>
@@ -396,7 +416,7 @@ export default function AdminPanel({ clinics, profile, onRefreshClinics }) {
           <div className="up-card">
             <h3 style={{ marginTop: 0 }}>Gestione Utenti ({users.length})</h3>
             {users.map((u) => (
-              <div key={u.id} style={{ padding: '10px 0', borderBottom: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div key={u.id} style={{ padding: '10px 0', borderBottom: '1px solid #27272a', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div className="patient-header">
                   <div>
                     <strong>{u.full_name || u.username}</strong>
@@ -422,6 +442,45 @@ export default function AdminPanel({ clinics, profile, onRefreshClinics }) {
                 </select>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: QR CODE UFFICIALE PER I COLLEGHI */}
+      {tab === 'qr' && (
+        <div className="up-card" style={{ textAlign: 'center' }}>
+          <h3 style={{ marginTop: 0 }}>Installa Upoint sui telefoni del reparto</h3>
+          <p className="up-muted" style={{ marginBottom: 18 }}>
+            Fai inquadrare questo QR Code ai colleghi con la fotocamera del telefono.
+          </p>
+
+          <div
+            style={{
+              background: '#ffffff',
+              padding: 16,
+              borderRadius: 18,
+              display: 'inline-block',
+              marginBottom: 16,
+            }}
+          >
+            <img
+              src={qrSrc}
+              alt="QR Code Upoint"
+              style={{ width: 240, height: 240, display: 'block' }}
+            />
+          </div>
+
+          <div className="up-muted" style={{ fontSize: 13, marginBottom: 14, wordBreak: 'break-all' }}>
+            {APP_URL}
+          </div>
+
+          <button className="up-btn primary full" onClick={handleCopyLink} style={{ marginBottom: 18 }}>
+            {copied ? '✓ Link copiato!' : 'Copia link app'}
+          </button>
+
+          <div style={{ textAlign: 'left', borderTop: '1px solid #27272a', paddingTop: 14, fontSize: 13, color: '#9ca3af', lineHeight: 1.5 }}>
+            <div><strong style={{ color: '#f8fafc' }}>iPhone (Safari):</strong> tocca Condividi → Aggiungi alla schermata Home.</div>
+            <div style={{ marginTop: 6 }}><strong style={{ color: '#f8fafc' }}>Android (Chrome):</strong> tocca i tre puntini in alto a destra → Installa app.</div>
           </div>
         </div>
       )}
