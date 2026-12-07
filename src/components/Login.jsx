@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { supabase } from '../services/supabaseClient';
+import UpointLogo from './UpointLogo';
 
 export default function Login() {
   const [identifier, setIdentifier] = useState('');
@@ -84,8 +85,7 @@ export default function Login() {
     <div className="login-page">
       <div className="login-card">
         <div className="login-brand">
-          <div className="brand-dot">+</div>
-          <h1>Upoint</h1>
+          <UpointLogo size="large" />
           <p>Gestione Ambulatori</p>
         </div>
 
