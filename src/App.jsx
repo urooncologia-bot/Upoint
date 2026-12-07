@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from './services/supabaseClient';
 import { formatDateISO, formatDateIT } from './engine/scheduling';
+import UpointLogo from './components/UpointLogo';
 import Login from './components/Login';
 import HomeGrid from './components/HomeGrid';
 import BookingFlow from './components/BookingFlow';
@@ -17,12 +18,10 @@ export default function App() {
   const [todayCounts, setTodayCounts] = useState({});
   const [unscheduled, setUnscheduled] = useState([]);
 
-  // Navigazione principale: 'home' | 'queue' | 'admin' | 'profile'
   const [activeTab, setActiveTab] = useState('home');
   const [selectedClinic, setSelectedClinic] = useState(null);
-  const [bookingContext, setBookingContext] = useState(null); // { clinic, patient }
+  const [bookingContext, setBookingContext] = useState(null);
 
-  // Cambio password nel profilo
   const [newPassword, setNewPassword] = useState('');
   const [pwdMsg, setPwdMsg] = useState('');
 
@@ -138,7 +137,7 @@ export default function App() {
   if (loadingAuth) {
     return (
       <div className="login-page">
-        <p className="up-muted">Caricamento Upoint...</p>
+        <UpointLogo size="large" />
       </div>
     );
   }
@@ -164,10 +163,9 @@ export default function App() {
 
   return (
     <div className="up-shell">
-      {/* BARRA IN ALTO */}
       <header className="up-topbar">
         <div className="up-topbar-title">
-          <h2>Upoint</h2>
+          <UpointLogo size="small" />
           <span className="up-badge-role">{profile.role}</span>
         </div>
         <span className="up-muted" style={{ fontSize: 13 }}>
@@ -175,7 +173,6 @@ export default function App() {
         </span>
       </header>
 
-      {/* CONTENUTO PRINCIPALE */}
       <main className="up-main">
         {bookingContext ? (
           <BookingFlow
@@ -308,7 +305,6 @@ export default function App() {
         )}
       </main>
 
-      {/* BARRA DI NAVIGAZIONE IN BASSO */}
       <nav className="up-bottom-nav">
         <button
           className={`nav-item ${activeTab === 'home' && !selectedClinic && !bookingContext ? 'active' : ''}`}
