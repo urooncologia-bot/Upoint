@@ -163,6 +163,7 @@ export default function App() {
 
   return (
     <div className="up-shell">
+      {/* BARRA IN ALTO (visibile solo su smartphone) */}
       <header className="up-topbar">
         <div className="up-topbar-title">
           <UpointLogo size="small" />
@@ -173,6 +174,7 @@ export default function App() {
         </span>
       </header>
 
+      {/* CONTENUTO PRINCIPALE */}
       <main className="up-main">
         {bookingContext ? (
           <BookingFlow
@@ -305,7 +307,24 @@ export default function App() {
         )}
       </main>
 
+      {/* NAVIGAZIONE: barra in basso su smartphone, sidebar a sinistra su PC */}
       <nav className="up-bottom-nav">
+        <div className="desktop-only sidebar-brand">
+          <UpointLogo size="small" />
+          <div>
+            <span className="up-badge-role">{profile.role}</span>
+          </div>
+          <span className="sidebar-user">{profile.full_name || profile.username}</span>
+        </div>
+
+        <button
+          className="desktop-only up-btn danger full"
+          style={{ marginBottom: 10 }}
+          onClick={() => setBookingContext({ clinic: null, patient: null })}
+        >
+          + Nuova Prenotazione
+        </button>
+
         <button
           className={`nav-item ${activeTab === 'home' && !selectedClinic && !bookingContext ? 'active' : ''}`}
           onClick={() => openTab('home')}
