@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="uGrad" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#facc15" stop-opacity="1" />
+      <stop offset="45%" stop-color="#facc15" stop-opacity="0.95" />
+      <stop offset="85%" stop-color="#facc15" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#facc15" stop-opacity="0.08" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#000000" />
+  <text x="256" y="370" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, sans-serif" font-weight="900" font-size="340" fill="url(#uGrad)">U</text>
+  <circle cx="395" cy="118" r="28" fill="#dc2626" />
+</svg>
