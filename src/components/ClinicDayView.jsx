@@ -5,19 +5,23 @@ import { formatDateISO, formatDateIT } from '../engine/scheduling';
 export default function ClinicDayView({
   clinic,
   profile,
+  initialDate = null,
   onBack,
   onNewBookingInClinic,
   onBookFollowUp,
   onRefreshCounts,
 }) {
-  const [selectedDate, setSelectedDate] = useState(formatDateISO(new Date()));
+  const [selectedDate, setSelectedDate] = useState(initialDate || formatDateISO(new Date()));
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState(null);
 
-  // Stato per il pulsante Conferma: { apptId, action: 'scheduled' | 'missing_impegnativa' }
   const [pendingAction, setPendingAction] = useState(null);
   const [savingAction, setSavingAction] = useState(false);
+
+  useEffect(() => {
+    if (initialDate) setSelectedDate(initialDate);
+  }, [initialDate]);
 
   useEffect(() => {
     loadAppointments();
@@ -60,7 +64,6 @@ export default function ClinicDayView({
       prev.map((a) => (a.id === appt.id ? { ...a, [field]: newValue } : a))
     );
 
-    // Se confermata "Impegnativa mancante", invia l'alert al medico prescrittore
     if (field === 'missing_impegnativa' && newValue && appt.created_by) {
       await supabase.from('alerts').insert({
         sender_id: profile.id,
