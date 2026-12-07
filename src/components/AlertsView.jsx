@@ -20,6 +20,7 @@ export default function AlertsView({ profile, onRefreshCount }) {
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     loadData();
@@ -68,9 +69,13 @@ export default function AlertsView({ profile, onRefreshCount }) {
 
   async function handleSend(e) {
     e.preventDefault();
-    if (!recipientId) return;
+    if (!recipientId) {
+      setErrorMsg('Seleziona un medico destinatario.');
+      return;
+    }
     setSending(true);
     setFeedback('');
+    setErrorMsg('');
 
     const { error } = await supabase.from('alerts').insert({
       sender_id: profile.id,
@@ -81,7 +86,9 @@ export default function AlertsView({ profile, onRefreshCount }) {
     });
 
     setSending(false);
-    if (!error) {
+    if (error) {
+      setErrorMsg(`Errore invio: ${error.message}`);
+    } else {
       setPatientName('');
       setMessage('');
       setFeedback('Alert inviato al medico.');
@@ -101,6 +108,9 @@ export default function AlertsView({ profile, onRefreshCount }) {
       {/* INVIA NUOVO ALERT */}
       <div className="up-card">
         <h3 style={{ marginTop: 0 }}>Invia Alert a un Medico</h3>
+        <p className="up-muted" style={{ marginBottom: 14 }}>
+          Nota: per le impegnative mancanti, l&apos;alert parte già in automatico al medico che ha prenotato quando premi &quot;Manca impegnativa&quot; sulla visita.
+        </p>
         <form onSubmit={handleSend} className="up-form">
           <label className="up-label">
             Medico destinatario
@@ -154,6 +164,7 @@ export default function AlertsView({ profile, onRefreshCount }) {
             />
           </label>
 
+          {errorMsg && <div className="up-alert error">{errorMsg}</div>}
           {feedback && <div className="up-alert success">{feedback}</div>}
 
           <button type="submit" className="up-btn danger full" disabled={sending}>
