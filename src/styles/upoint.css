@@ -28,7 +28,7 @@ body {
   color: var(--text);
 }
 
-/* --- LOGO UPOINT (U maiuscola grande gialla sfumata verso l'alto + "point" bianco stilografica) --- */
+/* --- LOGO UPOINT --- */
 .upoint-logo {
   display: inline-flex;
   align-items: baseline;
@@ -60,21 +60,10 @@ body {
   letter-spacing: 0.5px;
 }
 
-.upoint-logo.large .upoint-logo-u {
-  font-size: 68px;
-}
-
-.upoint-logo.large .upoint-logo-point {
-  font-size: 48px;
-}
-
-.upoint-logo.small .upoint-logo-u {
-  font-size: 36px;
-}
-
-.upoint-logo.small .upoint-logo-point {
-  font-size: 28px;
-}
+.upoint-logo.large .upoint-logo-u { font-size: 68px; }
+.upoint-logo.large .upoint-logo-point { font-size: 48px; }
+.upoint-logo.small .upoint-logo-u { font-size: 36px; }
+.upoint-logo.small .upoint-logo-point { font-size: 28px; }
 
 /* --- LOGIN --- */
 .login-page {
@@ -109,10 +98,9 @@ body {
   text-transform: uppercase;
 }
 
-/* --- APP SHELL --- */
+/* --- APP SHELL (MOBILE FIRST) --- */
 .up-shell {
-  max-width: 960px;
-  margin: 0 auto;
+  width: 100%;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -151,6 +139,13 @@ body {
 .up-main {
   flex: 1;
   padding: 18px;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.desktop-only {
+  display: none;
 }
 
 /* --- GRIGLIA 3x3 (TRIS) --- */
@@ -179,6 +174,10 @@ body {
   position: relative;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.tris-tile:hover {
+  filter: brightness(1.08);
 }
 
 .tris-tile:active {
@@ -263,7 +262,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, background 0.15s ease;
 }
 
 .up-btn.primary {
@@ -284,6 +283,10 @@ body {
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text);
+}
+
+.up-btn.outline:hover {
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .up-btn.full {
@@ -418,7 +421,7 @@ body {
 .tag.done { background: rgba(34, 197, 94, 0.2); color: #86efac; }
 .tag.warn { background: rgba(249, 115, 22, 0.2); color: #fdba74; }
 
-/* --- BARRA IN BASSO (MOBILE & PC) --- */
+/* --- BARRA IN BASSO (MOBILE) --- */
 .up-bottom-nav {
   position: fixed;
   bottom: 0;
@@ -445,6 +448,7 @@ body {
   gap: 4px;
   cursor: pointer;
   padding: 4px 10px;
+  border-radius: 10px;
 }
 
 .nav-item.active {
@@ -472,4 +476,106 @@ body {
   background: var(--accent);
   color: var(--accent-text);
   border-color: var(--accent);
+}
+
+/* =========================================================
+   LAYOUT DEDICATO PC / DESKTOP (schermi >= 900px)
+   ========================================================= */
+@media (min-width: 900px) {
+  .desktop-only {
+    display: block;
+  }
+
+  .up-shell {
+    padding-bottom: 0;
+    padding-left: 250px;
+  }
+
+  .up-topbar {
+    display: none;
+  }
+
+  /* La barra di navigazione diventa una sidebar elegante a sinistra */
+  .up-bottom-nav {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: auto;
+    width: 250px;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    border-top: none;
+    border-right: 1px solid var(--border);
+    background: #0b0b0d;
+    padding: 24px 16px;
+    gap: 8px;
+  }
+
+  .sidebar-brand {
+    padding: 0 8px 18px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .sidebar-user {
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .nav-item {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    font-size: 14px;
+    padding: 12px 14px;
+    width: 100%;
+    text-align: left;
+  }
+
+  .nav-item:hover {
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text);
+  }
+
+  .nav-item.active {
+    background: rgba(250, 204, 21, 0.12);
+    color: var(--accent);
+  }
+
+  .up-main {
+    max-width: 1080px;
+    padding: 32px 40px;
+  }
+
+  /* Griglia 3x3 compatta e proporzionata per monitor PC */
+  .tris-grid {
+    max-width: 780px;
+    gap: 18px;
+    margin-top: 20px;
+  }
+
+  .tris-tile {
+    aspect-ratio: 16 / 10;
+    font-size: 16px;
+    padding: 18px;
+  }
+
+  .tris-tile.plus-center {
+    font-size: 54px;
+  }
+
+  .priority-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+
+  .date-list {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
 }
