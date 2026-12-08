@@ -38,6 +38,7 @@ export default function AdminPanel({
   clinics,
   profile,
   departments = [],
+  accessibleDepartments = [],
   activeDepartmentId,
   onSelectDepartment,
   onRefreshDepartments,
@@ -61,7 +62,7 @@ export default function AdminPanel({
   const [roomColor, setRoomColor] = useState(COLOR_PRESETS[0]);
   const [roomMsg, setRoomMsg] = useState('');
 
-  // Stato Prestazioni (illimitate, con colore attività)
+  // Stato Prestazioni (illimitate, con colore attività e condivisione reparti)
   const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState('');
   const [roomId, setRoomId] = useState('');
@@ -73,6 +74,8 @@ export default function AdminPanel({
   const [slotDuration, setSlotDuration] = useState(15);
   const [allowExtra, setAllowExtra] = useState(true);
   const [active, setActive] = useState(true);
+  const [sharedDeptIds, setSharedDeptIds] = useState([]);
+  const [allSharedMap, setAllSharedMap] = useState({});
   const [msg, setMsg] = useState('');
   const [conflictError, setConflictError] = useState('');
 
@@ -82,19 +85,21 @@ export default function AdminPanel({
   const [closureDate, setClosureDate] = useState('');
   const [closureReason, setClosureReason] = useState('');
 
-  // Stato Utenti & Extra Slot (solo CEO)
+  // Stato Utenti, Reparti accessibili (flag) & Extra Slot
   const [users, setUsers] = useState([]);
+  const [userExtraDepts, setUserExtraDepts] = useState({});
   const [extraStats, setExtraStats] = useState([]);
 
   useEffect(() => {
     if (activeDepartmentId) {
       loadRooms();
+      loadClinicShares();
     }
-  }, [activeDepartmentId]);
+  }, [activeDepartmentId, clinics]);
 
   useEffect(() => {
     if (tab === 'closures') loadClosures();
-    if (tab === 'users' && isCEO) loadUsersAndStats();
+    if (tab === 'users') loadUsersAndStats();
   }, [tab, activeDepartmentId]);
 
   async function createDepartment(e) {
@@ -138,6 +143,25 @@ export default function AdminPanel({
       .eq('department_id', activeDepartmentId)
       .order('name', { ascending: true });
     setRooms(data || []);
+  }
+
+  async function loadClinicShares() {
+    const clinicIds = clinics.map((c) => c.id);
+    if (clinicIds.length === 0) {
+      setAllSharedMap({});
+      return;
+    }
+    const { data } = await supabase
+      .from('clinic_departments')
+      .select('clinic_id, department_id')
+      .in('clinic_id', clinicIds);
+
+    const map = {};
+    (data || []).forEach((row) => {
+      if (!map[row.clinic_id]) map[row.clinic_id] = [];
+      map[row.clinic_id].push(row.department_id);
+    });
+    setAllSharedMap(map);
   }
 
   async function saveRoom(e) {
@@ -196,6 +220,7 @@ export default function AdminPanel({
     setSlotDuration(15);
     setAllowExtra(true);
     setActive(true);
+    setSharedDeptIds([]);
     setConflictError('');
   }
 
@@ -211,6 +236,7 @@ export default function AdminPanel({
     setSlotDuration(c.slot_duration);
     setAllowExtra(c.allow_extra_slots);
     setActive(c.active);
+    setSharedDeptIds(allSharedMap[c.id] || []);
     setMsg('');
     setConflictError('');
   }
@@ -218,6 +244,12 @@ export default function AdminPanel({
   function toggleDay(dayId) {
     setOpenDays((prev) =>
       prev.includes(dayId) ? prev.filter((d) => d !== dayId) : [...prev, dayId].sort()
+    );
+  }
+
+  function toggleSharedDept(deptId) {
+    setSharedDeptIds((prev) =>
+      prev.includes(deptId) ? prev.filter((id) => id !== deptId) : [...prev, deptId]
     );
   }
 
@@ -276,15 +308,34 @@ export default function AdminPanel({
       active,
     };
 
+    let savedId = editingId;
+
     if (editingId) {
       await supabase.from('clinics').update(payload).eq('id', editingId);
       setMsg('Prestazione aggiornata.');
     } else {
-      await supabase.from('clinics').insert(payload);
+      const { data } = await supabase.from('clinics').insert(payload).select().single();
+      savedId = data?.id;
       setMsg('Nuova prestazione creata.');
     }
+
+    // Aggiorna la condivisione con altri reparti
+    if (savedId) {
+      await supabase.from('clinic_departments').delete().eq('clinic_id', savedId);
+      const cleanShared = sharedDeptIds.filter((id) => id !== activeDepartmentId);
+      if (cleanShared.length > 0) {
+        await supabase.from('clinic_departments').insert(
+          cleanShared.map((deptId) => ({
+            clinic_id: savedId,
+            department_id: deptId,
+          }))
+        );
+      }
+    }
+
     resetClinicForm();
     onRefreshClinics();
+    loadClinicShares();
   }
 
   async function loadClosures() {
@@ -324,33 +375,71 @@ export default function AdminPanel({
   }
 
   async function loadUsersAndStats() {
-    const [{ data: profilesData }, { data: extraData }] = await Promise.all([
+    const [{ data: profilesData }, { data: extraAccessData }, { data: extraData }] = await Promise.all([
       supabase.from('profiles').select('*').order('full_name', { ascending: true }),
-      supabase.from('appointments').select('created_by, appointment_date').eq('is_extra_slot', true),
+      supabase.from('profile_departments').select('profile_id, department_id'),
+      isCEO
+        ? supabase.from('appointments').select('created_by, appointment_date').eq('is_extra_slot', true)
+        : Promise.resolve({ data: [] }),
     ]);
 
     const profs = profilesData || [];
     setUsers(profs);
 
-    const counts = {};
-    (extraData || []).forEach((row) => {
-      if (!row.created_by) return;
-      counts[row.created_by] = (counts[row.created_by] || 0) + 1;
+    const accessMap = {};
+    (extraAccessData || []).forEach((row) => {
+      if (!accessMap[row.profile_id]) accessMap[row.profile_id] = [];
+      accessMap[row.profile_id].push(row.department_id);
     });
+    setUserExtraDepts(accessMap);
 
-    const stats = Object.entries(counts)
-      .map(([uid, count]) => {
-        const u = profs.find((p) => p.id === uid);
-        return { name: u?.full_name || u?.username || 'Utente', count };
-      })
-      .sort((a, b) => b.count - a.count);
+    if (isCEO) {
+      const counts = {};
+      (extraData || []).forEach((row) => {
+        if (!row.created_by) return;
+        counts[row.created_by] = (counts[row.created_by] || 0) + 1;
+      });
 
-    setExtraStats(stats);
+      const stats = Object.entries(counts)
+        .map(([uid, count]) => {
+          const u = profs.find((p) => p.id === uid);
+          return { name: u?.full_name || u?.username || 'Utente', count };
+        })
+        .sort((a, b) => b.count - a.count);
+
+      setExtraStats(stats);
+    }
   }
 
   async function updateUser(uid, updates) {
     await supabase.from('profiles').update(updates).eq('id', uid);
     setUsers((prev) => prev.map((u) => (u.id === uid ? { ...u, ...updates } : u)));
+  }
+
+  async function toggleUserExtraDept(uid, deptId) {
+    const currentList = userExtraDepts[uid] || [];
+    const hasAccess = currentList.includes(deptId);
+
+    if (hasAccess) {
+      await supabase
+        .from('profile_departments')
+        .delete()
+        .eq('profile_id', uid)
+        .eq('department_id', deptId);
+      setUserExtraDepts((prev) => ({
+        ...prev,
+        [uid]: (prev[uid] || []).filter((id) => id !== deptId),
+      }));
+    } else {
+      await supabase.from('profile_departments').insert({
+        profile_id: uid,
+        department_id: deptId,
+      });
+      setUserExtraDepts((prev) => ({
+        ...prev,
+        [uid]: [...(prev[uid] || []), deptId],
+      }));
+    }
   }
 
   async function handleCopyLink() {
@@ -368,8 +457,17 @@ export default function AdminPanel({
     roomMap[r.id] = r;
   });
 
+  const deptNameMap = {};
+  departments.forEach((d) => {
+    deptNameMap[d.id] = d.name;
+  });
+
+  // Modello blindato: il CEO può flaggare tutti i reparti, il Master solo quelli che gestisce
+  const flaggableDepartments = isCEO ? departments : accessibleDepartments;
+
   const selectedRoomObj = roomMap[roomId] || null;
-  const activeDeptName = departments.find((d) => d.id === activeDepartmentId)?.name || 'Reparto';
+  const activeDeptName = deptNameMap[activeDepartmentId] || 'Reparto';
+  const otherDepartments = departments.filter((d) => d.id !== activeDepartmentId);
   const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=16&data=${encodeURIComponent(APP_URL)}`;
 
   return (
@@ -406,15 +504,13 @@ export default function AdminPanel({
         >
           Chiusure
         </button>
-        {isCEO && (
-          <button
-            className={`up-btn ${tab === 'users' ? 'primary' : 'outline'}`}
-            style={{ flex: 1, minWidth: 95 }}
-            onClick={() => setTab('users')}
-          >
-            Utenti & Extra
-          </button>
-        )}
+        <button
+          className={`up-btn ${tab === 'users' ? 'primary' : 'outline'}`}
+          style={{ flex: 1, minWidth: 95 }}
+          onClick={() => setTab('users')}
+        >
+          {isCEO ? 'Utenti & Extra' : 'Accessi Utenti'}
+        </button>
         <button
           className={`up-btn ${tab === 'qr' ? 'primary' : 'outline'}`}
           style={{ flex: 1, minWidth: 95 }}
@@ -623,390 +719,4 @@ export default function AdminPanel({
                     </button>
                     <button
                       className="up-btn outline"
-                      style={{ padding: '5px 10px', fontSize: 12, color: '#fca5a5' }}
-                      onClick={() => deleteRoom(r.id)}
-                    >
-                      Elimina
-                    </button>
-                  </div>
-                </div>
-
-                {assigned.length === 0 ? (
-                  <p className="up-muted" style={{ fontSize: 13 }}>
-                    Nessuna prestazione assegnata a questa stanza.
-                  </p>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-                    {assigned.map((c) => (
-                      <div
-                        key={c.id}
-                        className="patient-header"
-                        style={{
-                          padding: '6px 10px',
-                          background: '#1e1e22',
-                          borderRadius: 10,
-                          borderLeft: `4px solid ${c.color}`,
-                        }}
-                      >
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>{c.name}</span>
-                        <span className="up-muted" style={{ fontSize: 12 }}>
-                          {formatDays(c.open_days)} • {c.start_time.slice(0, 5)}–{c.end_time.slice(0, 5)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* TAB 2: PRESTAZIONI ILLIMITATE (SECONDO COLORE) */}
-      {tab === 'clinics' && (
-        <div>
-          <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>
-              {editingId ? 'Modifica Prestazione' : `Nuova Prestazione — ${activeDeptName}`}
-            </h3>
-            <form onSubmit={saveClinic} className="up-form">
-              <label className="up-label">
-                Nome Prestazione (visibile ai medici)
-                <input
-                  className="up-input"
-                  placeholder="es. Cistoscopia, Uro-Oncologia"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </label>
-
-              <label className="up-label">
-                Stanza fisica assegnata (1° colore)
-                <select
-                  className="up-select"
-                  value={roomId}
-                  onChange={(e) => {
-                    setRoomId(e.target.value);
-                    setConflictError('');
-                  }}
-                >
-                  <option value="">— Nessuna stanza (colore singolo) —</option>
-                  {rooms.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <div>
-                <span className="up-label" style={{ marginBottom: 6 }}>Colore Attività (2° colore)</span>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {COLOR_PRESETS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setColor(c)}
-                      style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: '50%',
-                        background: c,
-                        border: color === c ? '3px solid #facc15' : '2px solid #27272a',
-                        cursor: 'pointer',
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Anteprima doppio colore */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: '#18181d', borderRadius: 12, border: '1px solid #27272a' }}>
-                <span
-                  style={{
-                    width: 44,
-                    height: 8,
-                    borderRadius: 999,
-                    background: selectedRoomObj
-                      ? `linear-gradient(90deg, ${selectedRoomObj.color || '#3b82f6'} 50%, ${color} 50%)`
-                      : color,
-                  }}
-                />
-                <span className="up-muted" style={{ fontSize: 12 }}>
-                  {selectedRoomObj
-                    ? `Anteprima doppio colore: ${selectedRoomObj.name} + Attività`
-                    : 'Anteprima colore singolo (assegna una stanza per il doppio colore)'}
-                </span>
-              </div>
-
-              <div>
-                <span className="up-label" style={{ marginBottom: 6 }}>Giorni di apertura</span>
-                <div className="day-pills">
-                  {DAYS.map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      className={`day-pill ${openDays.includes(d.id) ? 'active' : ''}`}
-                      onClick={() => toggleDay(d.id)}
-                    >
-                      {d.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <label className="up-label">
-                  Inizio
-                  <input type="time" className="up-input" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-                </label>
-                <label className="up-label">
-                  Fine
-                  <input type="time" className="up-input" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
-                </label>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <label className="up-label">
-                  Durata slot
-                  <select className="up-select" value={slotDuration} onChange={(e) => setSlotDuration(e.target.value)}>
-                    <option value={15}>15 min</option>
-                    <option value={20}>20 min</option>
-                    <option value={30}>30 min</option>
-                    <option value={45}>45 min</option>
-                    <option value={60}>60 min</option>
-                  </select>
-                </label>
-                <label className="up-label">
-                  Ordine griglia (illimitato: 1, 2, 3...)
-                  <input
-                    type="number"
-                    min="1"
-                    className="up-input"
-                    value={gridPosition}
-                    onChange={(e) => setGridPosition(e.target.value)}
-                    required
-                  />
-                </label>
-              </div>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
-                <input type="checkbox" checked={allowExtra} onChange={(e) => setAllowExtra(e.target.checked)} />
-                Consenti Extra Slot in caso di saturazione
-              </label>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
-                <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
-                Prestazione attiva e visibile nella Home
-              </label>
-
-              {conflictError && <div className="up-alert error">{conflictError}</div>}
-              {msg && <div className="up-alert success">{msg}</div>}
-
-              <div style={{ display: 'flex', gap: 10 }}>
-                {editingId && (
-                  <button type="button" className="up-btn outline" onClick={resetClinicForm}>
-                    Annulla
-                  </button>
-                )}
-                <button type="submit" className="up-btn primary" style={{ flex: 1 }}>
-                  {editingId ? 'Salva modifiche' : 'Crea Prestazione'}
-                </button>
-              </div>
-            </form>
-          </div>
-
-          {clinics.map((c) => {
-            const rObj = roomMap[c.room_id];
-            return (
-              <div key={c.id} className="patient-row">
-                <div className="patient-header">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span
-                      style={{
-                        width: 22,
-                        height: 14,
-                        borderRadius: 4,
-                        background: rObj
-                          ? `linear-gradient(90deg, ${rObj.color || '#3b82f6'} 50%, ${c.color} 50%)`
-                          : c.color,
-                        display: 'inline-block',
-                      }}
-                    />
-                    <div>
-                      <strong>{c.name}</strong>{' '}
-                      {rObj && (
-                        <span className="tag" style={{ background: 'rgba(250, 204, 21, 0.14)', color: '#facc15', marginLeft: 4 }}>
-                          {rObj.name}
-                        </span>
-                      )}
-                      {!c.active && <span className="tag warn" style={{ marginLeft: 4 }}>Disattiva</span>}
-                      <div className="up-muted" style={{ fontSize: 12 }}>
-                        {formatDays(c.open_days)} • {c.start_time.slice(0, 5)}–{c.end_time.slice(0, 5)} • {c.slot_duration} min • Ordine {c.grid_position}
-                      </div>
-                    </div>
-                  </div>
-                  <button className="up-btn outline" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => startEditClinic(c)}>
-                    Modifica
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* TAB 3: CHIUSURE E FERIE */}
-      {tab === 'closures' && (
-        <div>
-          <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>Chiudi una prestazione</h3>
-            <form onSubmit={addClosure} className="up-form">
-              <label className="up-label">
-                Prestazione
-                <select className="up-select" value={closureClinicId} onChange={(e) => setClosureClinicId(e.target.value)}>
-                  {clinics.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="up-label">
-                Data di chiusura
-                <input type="date" className="up-input" value={closureDate} onChange={(e) => setClosureDate(e.target.value)} required />
-              </label>
-              <label className="up-label">
-                Motivo (opzionale)
-                <input className="up-input" placeholder="es. Congresso, Ferie" value={closureReason} onChange={(e) => setClosureReason(e.target.value)} />
-              </label>
-              <button type="submit" className="up-btn danger full">Chiudi in questa data</button>
-            </form>
-          </div>
-
-          {closures.map((cl) => (
-            <div key={cl.id} className="patient-row">
-              <div className="patient-header">
-                <div>
-                  <strong>{cl.clinics?.name}</strong> — {formatDateIT(cl.closure_date)}
-                  <div className="up-muted" style={{ fontSize: 12 }}>{cl.reason}</div>
-                </div>
-                <button className="up-btn outline" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => removeClosure(cl.id)}>
-                  Rimuovi
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* TAB 4: UTENTI (PRIMA REPARTO, POI RUOLO) & EXTRA SLOT */}
-      {tab === 'users' && isCEO && (
-        <div>
-          <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>Monitoraggio Extra Slot</h3>
-            {extraStats.length === 0 ? (
-              <p className="up-muted">Nessuna forzatura / extra slot registrata finora.</p>
-            ) : (
-              extraStats.map((s) => (
-                <div key={s.name} className="patient-header" style={{ padding: '6px 0', borderBottom: '1px solid #27272a' }}>
-                  <span>{s.name}</span>
-                  <span className="tag extra">{s.count} extra</span>
-                </div>
-              ))
-            )}
-          </div>
-
-          <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>Gestione Utenti ({users.length})</h3>
-            {users.map((u) => (
-              <div key={u.id} style={{ padding: '12px 0', borderBottom: '1px solid #27272a', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div className="patient-header">
-                  <div>
-                    <strong>{u.full_name || u.username}</strong>
-                    <div className="up-muted" style={{ fontSize: 12 }}>{u.username} • {u.email}</div>
-                  </div>
-                  <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <input
-                      type="checkbox"
-                      checked={!!u.active}
-                      onChange={(e) => updateUser(u.id, { active: e.target.checked })}
-                    />
-                    Attivo
-                  </label>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <label className="up-label">
-                    1. Reparto / Plesso
-                    <select
-                      className="up-select"
-                      value={u.department_id || ''}
-                      onChange={(e) => updateUser(u.id, { department_id: e.target.value || null })}
-                    >
-                      <option value="">— Seleziona reparto —</option>
-                      {departments.map((d) => (
-                        <option key={d.id} value={d.id}>{d.name}</option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="up-label">
-                    2. Ruolo
-                    <select
-                      className="up-select"
-                      value={u.role || 'Medico'}
-                      onChange={(e) => updateUser(u.id, { role: e.target.value })}
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r} value={r}>{r}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: QR CODE UFFICIALE PER I COLLEGHI */}
-      {tab === 'qr' && (
-        <div className="up-card" style={{ textAlign: 'center' }}>
-          <h3 style={{ marginTop: 0 }}>Installa Upoint sui telefoni del reparto</h3>
-          <p className="up-muted" style={{ marginBottom: 18 }}>
-            Fai inquadrare questo QR Code ai colleghi con la fotocamera del telefono.
-          </p>
-
-          <div
-            style={{
-              background: '#ffffff',
-              padding: 16,
-              borderRadius: 18,
-              display: 'inline-block',
-              marginBottom: 16,
-            }}
-          >
-            <img
-              src={qrSrc}
-              alt="QR Code Upoint"
-              style={{ width: 240, height: 240, display: 'block' }}
-            />
-          </div>
-
-          <div className="up-muted" style={{ fontSize: 13, marginBottom: 14, wordBreak: 'break-all' }}>
-            {APP_URL}
-          </div>
-
-          <button className="up-btn primary full" onClick={handleCopyLink} style={{ marginBottom: 18 }}>
-            {copied ? '✓ Link copiato!' : 'Copia link app'}
-          </button>
-
-          <div style={{ textAlign: 'left', borderTop: '1px solid #27272a', paddingTop: 14, fontSize: 13, color: '#9ca3af', lineHeight: 1.5 }}>
-            <div><strong style={{ color: '#f8fafc' }}>iPhone (Safari):</strong> tocca Condividi → Aggiungi alla schermata Home.</div>
-            <div style={{ marginTop: 6 }}><strong style={{ color: '#f8fafc' }}>Android (Chrome):</strong> tocca i tre puntini in alto a destra → Installa app.</div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
+                      style={{ padding: '5px 10px', fontSize: 12, color: '#fca5a
