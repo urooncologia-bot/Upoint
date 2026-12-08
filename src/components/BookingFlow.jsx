@@ -1,19 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { PRIORITIES, findAvailableDates, formatDateIT } from '../engine/scheduling';
+import {
+  PRIORITIES,
+  findAvailableDates,
+  formatDateISO,
+  formatDateIT,
+} from '../engine/scheduling';
 
 export default function BookingFlow({
   clinics,
   profile,
   initialClinic = null,
   initialPatient = null,
+  isWalkIn = false,
   onDone,
   onCancel,
 }) {
   const activeClinics = clinics.filter((c) => c.active);
 
-  // Se è un controllo di un paziente già aperto, salta direttamente alle priorità (step 3)
-  const startStep = initialPatient ? 3 : initialClinic ? 2 : 1;
+  // Se è un controllo di un paziente già aperto, parte sempre dallo Step 1 (tutte le prestazioni)
+  // e dopo la scelta salta direttamente allo Step 3 (tempistica) saltando i dati anagrafici
+  const startStep = initialClinic && !initialPatient ? 2 : 1;
 
   const [step, setStep] = useState(startStep);
   const [selectedClinic, setSelectedClinic] = useState(initialClinic);
@@ -22,20 +29,21 @@ export default function BookingFlow({
   const [dob, setDob] = useState(initialPatient?.patient_dob || '');
   const [phone, setPhone] = useState(initialPatient?.patient_phone || '');
   const [notes, setNotes] = useState('');
+  const [walkInNumber, setWalkInNumber] = useState('');
 
   const [priorityCode, setPriorityCode] = useState('');
   const [availability, setAvailability] = useState(null);
   const [loadingDates, setLoadingDates] = useState(false);
 
-  const [chosenDate, setChosenDate] = useState(null); // { date, time, isExtra }
+  const [chosenDate, setChosenDate] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (step === 4 && selectedClinic && priorityCode) {
+    if (step === 4 && selectedClinic && priorityCode && !isWalkIn) {
       loadAvailability();
     }
-  }, [step, selectedClinic, priorityCode]);
+  }, [step, selectedClinic, priorityCode, isWalkIn]);
 
   async function loadAvailability() {
     setLoadingDates(true);
@@ -59,6 +67,44 @@ export default function BookingFlow({
 
     setAvailability(res);
     setLoadingDates(false);
+  }
+
+  async function handleWalkInSubmit(e) {
+    e.preventDefault();
+    if (!selectedClinic) return;
+    setSaving(true);
+    setError('');
+
+    const now = new Date();
+    const todayISO = formatDateISO(now);
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}:00`;
+    const parsedNum = parseInt(walkInNumber, 10);
+
+    const { error: insertErr } = await supabase.from('appointments').insert({
+      clinic_id: selectedClinic.id,
+      appointment_date: todayISO,
+      appointment_time: timeStr,
+      patient_first_name: firstName.trim(),
+      patient_last_name: lastName.trim(),
+      patient_dob: dob || null,
+      patient_phone: phone.trim() || null,
+      priority_code: 'B',
+      is_extra_slot: true,
+      scheduled: true,
+      arrival_number: !Number.isNaN(parsedNum) && parsedNum > 0 ? parsedNum : null,
+      visit_status: !Number.isNaN(parsedNum) && parsedNum > 0 ? 'arrived' : 'expected',
+      notes: notes.trim() || 'Inserimento estemporaneo',
+      created_by: profile.id,
+    });
+
+    setSaving(false);
+    if (insertErr) {
+      setError('Errore nel salvataggio del paziente estemporaneo.');
+      return;
+    }
+    onDone();
   }
 
   async function handleConfirm() {
@@ -92,21 +138,35 @@ export default function BookingFlow({
     <div className="up-card">
       <div className="patient-header" style={{ marginBottom: 14 }}>
         <h3 style={{ margin: 0 }}>
-          {initialPatient ? `Controllo: ${firstName} ${lastName}` : 'Nuova Prenotazione'}
+          {isWalkIn
+            ? 'Inserimento Paziente Estemporaneo'
+            : initialPatient
+            ? `Controllo: ${lastName} ${firstName}`
+            : 'Nuova Prenotazione'}
         </h3>
-        <button className="up-btn outline" onClick={onCancel} style={{ padding: '6px 12px' }}>
+        <button
+          type="button"
+          className="up-btn outline"
+          onClick={onCancel}
+          style={{ padding: '6px 12px' }}
+        >
           Annulla
         </button>
       </div>
 
-      {/* STEP 1: SCELTA AMBULATORIO */}
+      {/* STEP 1: SCELTA PRESTAZIONE (TUTTE LE PRESTAZIONI ATTIVE) */}
       {step === 1 && (
         <div>
-          <p className="up-muted" style={{ marginBottom: 12 }}>1. Scegli l&apos;ambulatorio</p>
+          <p className="up-muted" style={{ marginBottom: 12 }}>
+            {initialPatient
+              ? 'Scegli la prestazione per il prossimo appuntamento (dati paziente già caricati):'
+              : '1. Scegli la prestazione'}
+          </p>
           <div className="priority-grid">
             {activeClinics.map((c) => (
               <button
                 key={c.id}
+                type="button"
                 className="priority-btn"
                 style={{ backgroundColor: c.color, color: '#ffffff' }}
                 onClick={() => {
@@ -114,34 +174,34 @@ export default function BookingFlow({
                   setStep(initialPatient ? 3 : 2);
                 }}
               >
-                {c.name}
+                <div>{c.name}</div>
+                {c.rooms?.name && (
+                  <div style={{ fontSize: 11, opacity: 0.85, marginTop: 3 }}>
+                    {c.rooms.name}
+                  </div>
+                )}
               </button>
             ))}
           </div>
         </div>
       )}
 
-      {/* STEP 2: DATI PAZIENTE */}
+      {/* STEP 2: DATI PAZIENTE (oppure salvataggio diretto se Estemporaneo) */}
       {step === 2 && (
         <form
           className="up-form"
           onSubmit={(e) => {
-            e.preventDefault();
-            setStep(3);
+            if (isWalkIn) {
+              handleWalkInSubmit(e);
+            } else {
+              e.preventDefault();
+              setStep(3);
+            }
           }}
         >
           <p className="up-muted">
-            Ambulatorio: <strong>{selectedClinic?.name}</strong>
+            Prestazione: <strong>{selectedClinic?.name}</strong>
           </p>
-          <label className="up-label">
-            Nome *
-            <input
-              className="up-input"
-              value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
-              required
-            />
-          </label>
           <label className="up-label">
             Cognome *
             <input
@@ -151,6 +211,28 @@ export default function BookingFlow({
               required
             />
           </label>
+          <label className="up-label">
+            Nome *
+            <input
+              className="up-input"
+              value={firstName}
+              onChange={(e) => setFirstName(e.target.value)}
+              required
+            />
+          </label>
+          {isWalkIn && (
+            <label className="up-label">
+              Numero di turno assegnato (opzionale)
+              <input
+                type="number"
+                min="1"
+                className="up-input"
+                placeholder="es. 15"
+                value={walkInNumber}
+                onChange={(e) => setWalkInNumber(e.target.value)}
+              />
+            </label>
+          )}
           <label className="up-label">
             Data di nascita (opzionale)
             <input
@@ -180,12 +262,18 @@ export default function BookingFlow({
             />
           </label>
 
+          {error && <div className="up-alert error">{error}</div>}
+
           <div style={{ display: 'flex', gap: 10 }}>
             <button type="button" className="up-btn outline" onClick={() => setStep(1)}>
               Indietro
             </button>
-            <button type="submit" className="up-btn primary" style={{ flex: 1 }}>
-              Avanti
+            <button type="submit" className="up-btn primary" style={{ flex: 1 }} disabled={saving}>
+              {isWalkIn
+                ? saving
+                  ? 'Inserimento...'
+                  : 'Inserisci in Stanza Oggi'
+                : 'Avanti'}
             </button>
           </div>
         </form>
@@ -196,18 +284,21 @@ export default function BookingFlow({
         <div>
           <div className="patient-header" style={{ marginBottom: 12 }}>
             <span className="up-muted">
-              Stanza: <strong>{selectedClinic?.name}</strong>
+              Prestazione: <strong>{selectedClinic?.name}</strong>
             </span>
-            <button className="up-link-btn" onClick={() => setStep(1)}>
-              Cambia stanza
+            <button type="button" className="up-link-btn" onClick={() => setStep(1)}>
+              Cambia prestazione
             </button>
           </div>
-          <p className="up-muted" style={{ marginBottom: 12 }}>Scegli la tempistica:</p>
+          <p className="up-muted" style={{ marginBottom: 12 }}>
+            Scegli la tempistica:
+          </p>
 
           <div className="priority-grid">
             {PRIORITIES.map((p) => (
               <button
                 key={p.code}
+                type="button"
                 className="priority-btn"
                 style={{
                   backgroundColor: p.color,
@@ -225,7 +316,12 @@ export default function BookingFlow({
           </div>
 
           {!initialPatient && (
-            <button className="up-btn outline full" style={{ marginTop: 14 }} onClick={() => setStep(2)}>
+            <button
+              type="button"
+              className="up-btn outline full"
+              style={{ marginTop: 14 }}
+              onClick={() => setStep(2)}
+            >
               Indietro ai dati paziente
             </button>
           )}
@@ -236,7 +332,10 @@ export default function BookingFlow({
       {step === 4 && (
         <div>
           <p className="up-muted" style={{ marginBottom: 12 }}>
-            {selectedClinic?.name} • <strong>{firstName} {lastName}</strong>
+            {selectedClinic?.name} •{' '}
+            <strong>
+              {lastName} {firstName}
+            </strong>
           </p>
 
           {loadingDates && <p className="up-muted">Ricerca date disponibili...</p>}
@@ -249,12 +348,15 @@ export default function BookingFlow({
                   return (
                     <button
                       key={item.date}
+                      type="button"
                       className={`date-option ${isSel ? 'selected' : ''}`}
                       onClick={() =>
                         setChosenDate({ date: item.date, time: item.firstSlot, isExtra: false })
                       }
                     >
-                      <span>{formatDateIT(item.date)} — ore {item.firstSlot}</span>
+                      <span>
+                        {formatDateIT(item.date)} — ore {item.firstSlot}
+                      </span>
                       <span className="up-muted">{item.totalFree} liberi</span>
                     </button>
                   );
@@ -265,9 +367,9 @@ export default function BookingFlow({
                 </div>
               )}
 
-              {/* PRIMA DATA UTILE SE LA FINESTRA E' PIENA */}
               {availability.inWindow.length === 0 && availability.firstAvailableAfter && (
                 <button
+                  type="button"
                   className={`date-option ${
                     chosenDate?.date === availability.firstAvailableAfter.date && !chosenDate.isExtra
                       ? 'selected'
@@ -289,11 +391,11 @@ export default function BookingFlow({
                 </button>
               )}
 
-              {/* EXTRA SLOT DISCRETO (SE ABILITATO) */}
               {availability.inWindow.length === 0 &&
                 selectedClinic.allow_extra_slots &&
                 availability.firstOpenDateInWindow && (
                   <button
+                    type="button"
                     className={`date-option ${chosenDate?.isExtra ? 'selected' : ''}`}
                     style={{ borderStyle: 'dashed' }}
                     onClick={() =>
@@ -313,13 +415,18 @@ export default function BookingFlow({
             </div>
           )}
 
-          {error && <div className="up-alert error" style={{ marginTop: 12 }}>{error}</div>}
+          {error && (
+            <div className="up-alert error" style={{ marginTop: 12 }}>
+              {error}
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
-            <button className="up-btn outline" onClick={() => setStep(3)}>
+            <button type="button" className="up-btn outline" onClick={() => setStep(3)}>
               Indietro
             </button>
             <button
+              type="button"
               className="up-btn primary"
               style={{ flex: 1 }}
               disabled={!chosenDate || saving}
