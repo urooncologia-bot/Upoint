@@ -65,24 +65,34 @@ body {
 .upoint-logo.small .upoint-logo-u { font-size: 36px; }
 .upoint-logo.small .upoint-logo-point { font-size: 28px; }
 
-/* --- LOGIN --- */
+/* --- LOGIN & ENTERPRISE DESKTOP QR --- */
 .login-page {
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
-  background: var(--bg);
+  padding: 24px;
+  background:
+    radial-gradient(circle at 18% 20%, rgba(250, 204, 21, 0.08), transparent 42%),
+    radial-gradient(circle at 82% 80%, rgba(255, 255, 255, 0.04), transparent 45%),
+    var(--bg);
+}
+
+.login-layout {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
 }
 
 .login-card {
   width: 100%;
-  max-width: 380px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 22px;
-  padding: 32px 24px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+  padding: 34px 28px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
 }
 
 .login-brand {
@@ -93,9 +103,114 @@ body {
 .login-brand p {
   margin: 10px 0 0;
   color: var(--muted);
-  font-size: 13px;
-  letter-spacing: 0.5px;
+  font-size: 12px;
+  letter-spacing: 1.4px;
   text-transform: uppercase;
+}
+
+.login-qr-panel {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .login-layout {
+    max-width: 860px;
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    overflow: hidden;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.85);
+  }
+
+  .login-card {
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 46px 40px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .login-qr-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 42px 36px;
+    background: linear-gradient(160deg, #121215 0%, #09090b 100%);
+    border-left: 1px solid var(--border);
+    position: relative;
+  }
+
+  .qr-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.6px;
+    text-transform: uppercase;
+    color: var(--accent);
+    background: rgba(250, 204, 21, 0.1);
+    border: 1px solid rgba(250, 204, 21, 0.28);
+    padding: 4px 12px;
+    border-radius: 999px;
+    margin-bottom: 14px;
+  }
+
+  .qr-title {
+    margin: 0 0 8px;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .qr-subtitle {
+    margin: 0 0 22px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.5;
+    max-width: 280px;
+  }
+
+  .qr-frame {
+    background: #ffffff;
+    padding: 14px;
+    border-radius: 18px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(250, 204, 21, 0.25);
+    margin-bottom: 18px;
+  }
+
+  .qr-frame img {
+    width: 196px;
+    height: 196px;
+    display: block;
+  }
+
+  .qr-platforms {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+
+  .qr-pill {
+    font-size: 11px;
+    font-weight: 600;
+    color: #d4d4d8;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+
+  .qr-footnote {
+    margin-top: 12px;
+    font-size: 12px;
+    color: #71717a;
+    line-height: 1.45;
+    max-width: 280px;
+  }
 }
 
 /* --- APP SHELL (MOBILE FIRST) --- */
@@ -495,7 +610,6 @@ body {
     display: none;
   }
 
-  /* La barra di navigazione diventa una sidebar elegante a sinistra */
   .up-bottom-nav {
     top: 0;
     bottom: 0;
@@ -551,7 +665,6 @@ body {
     padding: 32px 40px;
   }
 
-  /* Griglia 3x3 compatta e proporzionata per monitor PC */
   .tris-grid {
     max-width: 780px;
     gap: 18px;
