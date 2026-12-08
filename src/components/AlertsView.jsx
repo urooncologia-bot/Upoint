@@ -11,10 +11,14 @@ const PRESETS = [
 const ROLES_CAN_SEND = ['CEO', 'Medico Master', 'Infermiere Master', 'Infermiere'];
 
 export default function AlertsView({ profile, onRefreshCount }) {
+  const isCEO = profile?.role === 'CEO';
+  const isPrimario = Boolean(profile?.can_efficiency) && !isCEO;
+  const canSupervise = isCEO || isPrimario;
   const canSendAlerts = ROLES_CAN_SEND.includes(profile?.role);
 
   const [doctors, setDoctors] = useState([]);
   const [received, setReceived] = useState([]);
+  const [supervisionList, setSupervisionList] = useState([]);
   const [sent, setSent] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -32,18 +36,27 @@ export default function AlertsView({ profile, onRefreshCount }) {
 
   async function loadData() {
     setLoading(true);
+
+    const alertsQuery = canSupervise
+      ? supabase
+          .from('alerts')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(80)
+      : supabase
+          .from('alerts')
+          .select('*')
+          .or(`recipient_id.eq.${profile.id},sender_id.eq.${profile.id}`)
+          .order('created_at', { ascending: false })
+          .limit(40);
+
     const [{ data: profs }, { data: allAlerts }] = await Promise.all([
       supabase
         .from('profiles')
-        .select('id, full_name, username, role')
+        .select('id, full_name, username, role, department_id')
         .eq('active', true)
         .order('full_name', { ascending: true }),
-      supabase
-        .from('alerts')
-        .select('*')
-        .or(`recipient_id.eq.${profile.id},sender_id.eq.${profile.id}`)
-        .order('created_at', { ascending: false })
-        .limit(40),
+      alertsQuery,
     ]);
 
     const profilesList = profs || [];
@@ -56,18 +69,39 @@ export default function AlertsView({ profile, onRefreshCount }) {
     }
 
     const nameMap = {};
+    const deptMap = {};
     profilesList.forEach((p) => {
       nameMap[p.id] = p.full_name || p.username;
+      deptMap[p.id] = p.department_id;
     });
 
     const enriched = (allAlerts || []).map((a) => ({
       ...a,
       senderName: nameMap[a.sender_id] || 'Collega',
       recipientName: nameMap[a.recipient_id] || 'Medico',
+      recipientDeptId: deptMap[a.recipient_id] || null,
     }));
 
+    // Ogni medico vede SOLO le segnalazioni personali indirizzate a lui
     setReceived(enriched.filter((a) => a.recipient_id === profile.id && !a.resolved));
     setSent(enriched.filter((a) => a.sender_id === profile.id).slice(0, 10));
+
+    // Supervisione riservata solo a Primario (sul suo reparto) e CEO (globale)
+    if (isCEO) {
+      setSupervisionList(enriched.filter((a) => !a.resolved && a.recipient_id !== profile.id));
+    } else if (isPrimario) {
+      setSupervisionList(
+        enriched.filter(
+          (a) =>
+            !a.resolved &&
+            a.recipient_id !== profile.id &&
+            (!profile.department_id || a.recipientDeptId === profile.department_id)
+        )
+      );
+    } else {
+      setSupervisionList([]);
+    }
+
     setLoading(false);
   }
 
@@ -96,7 +130,7 @@ export default function AlertsView({ profile, onRefreshCount }) {
     } else {
       setPatientName('');
       setMessage('');
-      setFeedback('Alert inviato al medico.');
+      setFeedback('Segnalazione inviata in privato al medico.');
       loadData();
       if (onRefreshCount) onRefreshCount();
     }
@@ -105,17 +139,104 @@ export default function AlertsView({ profile, onRefreshCount }) {
   async function markResolved(id) {
     await supabase.from('alerts').update({ resolved: true }).eq('id', id);
     setReceived((prev) => prev.filter((a) => a.id !== id));
+    setSupervisionList((prev) => prev.filter((a) => a.id !== id));
     if (onRefreshCount) onRefreshCount();
   }
 
   return (
     <div>
-      {/* INVIA NUOVO ALERT (solo CEO, Medico Master, Infermiere Master, Infermiere) */}
+      {/* SEGNALAZIONI PERSONALI DEL MEDICO */}
+      <div className="up-card">
+        <h3 style={{ marginTop: 0 }}>Le tue segnalazioni ({received.length})</h3>
+        {loading && <p className="up-muted">Caricamento...</p>}
+        {!loading && received.length === 0 && (
+          <p className="up-muted">Nessuna segnalazione personale in sospeso.</p>
+        )}
+        {received.map((a) => (
+          <div key={a.id} className="patient-row" style={{ marginBottom: 10 }}>
+            <div className="patient-header">
+              <div>
+                <span className="tag warn" style={{ marginBottom: 6, display: 'inline-block' }}>
+                  {a.alert_type}
+                </span>
+                {a.patient_name && (
+                  <div style={{ fontWeight: 700, marginTop: 4 }}>{a.patient_name}</div>
+                )}
+                {a.message && (
+                  <div className="up-muted" style={{ marginTop: 2 }}>{a.message}</div>
+                )}
+                <div className="up-muted" style={{ fontSize: 12, marginTop: 4 }}>
+                  Da: {a.senderName}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="up-btn primary"
+                style={{ padding: '8px 12px', fontSize: 13 }}
+                onClick={() => markResolved(a.id)}
+              >
+                ✓ Risolto
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* VISTA DI SUPERVISIONE RISERVATA A PRIMARIO E CEO */}
+      {canSupervise && (
+        <div className="up-card" style={{ borderColor: 'rgba(250, 204, 21, 0.35)' }}>
+          <h3 style={{ marginTop: 0 }}>
+            {isCEO
+              ? `Supervisione Globale Segnalazioni (${supervisionList.length})`
+              : `Supervisione Reparto — Segnalazioni Medici (${supervisionList.length})`}
+          </h3>
+          <p className="up-muted" style={{ fontSize: 13, marginBottom: 12 }}>
+            Vista riservata alla direzione per monitorare eventuali criticità ricorrenti nel flusso di lavoro.
+          </p>
+
+          {supervisionList.length === 0 ? (
+            <p className="up-muted">Nessuna segnalazione aperta sui medici.</p>
+          ) : (
+            supervisionList.map((a) => (
+              <div key={a.id} className="patient-row" style={{ marginBottom: 8 }}>
+                <div className="patient-header">
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ color: '#fde047' }}>{a.recipientName}</strong>
+                      <span className="tag warn">{a.alert_type}</span>
+                    </div>
+                    {a.patient_name && (
+                      <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4 }}>
+                        Paziente: {a.patient_name}
+                      </div>
+                    )}
+                    {a.message && (
+                      <div className="up-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                        {a.message}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="up-btn outline"
+                    style={{ padding: '6px 10px', fontSize: 12 }}
+                    onClick={() => markResolved(a.id)}
+                  >
+                    Chiudi
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* INVIA NUOVA SEGNALAZIONE */}
       {canSendAlerts && (
         <div className="up-card">
-          <h3 style={{ marginTop: 0 }}>Invia Alert a un Medico</h3>
+          <h3 style={{ marginTop: 0 }}>Invia Segnalazione a un Medico</h3>
           <p className="up-muted" style={{ marginBottom: 14 }}>
-            Nota: per le impegnative mancanti, l&apos;alert parte già in automatico al medico che ha prenotato quando premi &quot;Manca impegnativa&quot; sulla visita.
+            La segnalazione è privata: la vede solo il medico destinatario (oltre a Primario e CEO).
           </p>
           <form onSubmit={handleSend} className="up-form">
             <label className="up-label">
@@ -174,59 +295,26 @@ export default function AlertsView({ profile, onRefreshCount }) {
             {feedback && <div className="up-alert success">{feedback}</div>}
 
             <button type="submit" className="up-btn danger full" disabled={sending}>
-              {sending ? 'Invio...' : 'Invia Alert'}
+              {sending ? 'Invio...' : 'Invia Segnalazione'}
             </button>
           </form>
         </div>
       )}
 
-      {/* ALERT RICEVUTI DA GESTIRE */}
-      <div className="up-card">
-        <h3 style={{ marginTop: 0 }}>Alert per te ({received.length})</h3>
-        {loading && <p className="up-muted">Caricamento...</p>}
-        {!loading && received.length === 0 && (
-          <p className="up-muted">Nessun alert in sospeso.</p>
-        )}
-        {received.map((a) => (
-          <div key={a.id} className="patient-row" style={{ marginBottom: 10 }}>
-            <div className="patient-header">
-              <div>
-                <span className="tag warn" style={{ marginBottom: 6, display: 'inline-block' }}>
-                  {a.alert_type}
-                </span>
-                {a.patient_name && (
-                  <div style={{ fontWeight: 700, marginTop: 4 }}>{a.patient_name}</div>
-                )}
-                {a.message && (
-                  <div className="up-muted" style={{ marginTop: 2 }}>{a.message}</div>
-                )}
-                <div className="up-muted" style={{ fontSize: 12, marginTop: 4 }}>
-                  Da: {a.senderName}
-                </div>
-              </div>
-              <button
-                className="up-btn primary"
-                style={{ padding: '8px 12px', fontSize: 13 }}
-                onClick={() => markResolved(a.id)}
-              >
-                ✓ Risolto
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* ULTIMI ALERT INVIATI (solo per chi può inviarli) */}
       {canSendAlerts && sent.length > 0 && (
         <div className="up-card">
-          <h3 style={{ marginTop: 0 }}>Ultimi Alert inviati</h3>
+          <h3 style={{ marginTop: 0 }}>Ultime segnalazioni inviate</h3>
           {sent.map((a) => (
             <div key={a.id} className="patient-row" style={{ marginBottom: 8 }}>
               <div className="patient-header">
                 <div>
                   <strong>{a.recipientName}</strong> — {a.alert_type}
                   {a.patient_name && <span className="up-muted"> ({a.patient_name})</span>}
-                  {a.message && <div className="up-muted" style={{ fontSize: 12 }}>{a.message}</div>}
+                  {a.message && (
+                    <div className="up-muted" style={{ fontSize: 12 }}>
+                      {a.message}
+                    </div>
+                  )}
                 </div>
                 <span className={`tag ${a.resolved ? 'done' : 'warn'}`}>
                   {a.resolved ? 'Risolto' : 'In attesa'}
