@@ -3,36 +3,25 @@ import { supabase } from '../services/supabaseClient';
 import { formatDateIT } from '../engine/scheduling';
 
 const DAYS = [
-  { id: 1, label: 'Lun' },
-  { id: 2, label: 'Mar' },
-  { id: 3, label: 'Mer' },
-  { id: 4, label: 'Gio' },
-  { id: 5, label: 'Ven' },
-  { id: 6, label: 'Sab' },
-  { id: 7, label: 'Dom' },
+  { id: 1, label: 'Lun' }, { id: 2, label: 'Mar' }, { id: 3, label: 'Mer' },
+  { id: 4, label: 'Gio' }, { id: 5, label: 'Ven' }, { id: 6, label: 'Sab' }, { id: 7, label: 'Dom' },
 ];
 
-const COLOR_PRESETS = [
-  '#2563eb', '#0284c7', '#0891b2', '#0d9488',
-  '#16a34a', '#65a30d', '#ca8a04', '#d97706',
-  '#ea580c', '#dc2626', '#e11d48', '#db2777',
-  '#c026d3', '#9333ea', '#6366f1', '#64748b',
+const COLORS = [
+  '#2563eb', '#0284c7', '#0891b2', '#0d9488', '#16a34a', '#65a30d', '#ca8a04', '#d97706',
+  '#ea580c', '#dc2626', '#e11d48', '#db2777', '#c026d3', '#9333ea', '#6366f1', '#64748b',
 ];
 
 const ROLES = ['CEO', 'Medico Master', 'Medico', 'Infermiere Master', 'Infermiere'];
 const APP_URL = 'https://upoint-urooncologia.vercel.app/';
 
-function timeToMinutes(t) {
+const toMin = (t) => {
   if (!t) return 0;
   const [h, m] = t.slice(0, 5).split(':').map(Number);
   return h * 60 + m;
-}
+};
 
-function formatDays(dayIds = []) {
-  return DAYS.filter((d) => dayIds.includes(d.id))
-    .map((d) => d.label)
-    .join(', ');
-}
+const fmtDays = (ids = []) => DAYS.filter((d) => ids.includes(d.id)).map((d) => d.label).join(', ');
 
 export default function AdminPanel({
   clinics,
@@ -48,44 +37,42 @@ export default function AdminPanel({
   const [tab, setTab] = useState(isCEO ? 'departments' : 'rooms');
   const [copied, setCopied] = useState(false);
 
-  // Stato Ospedale / Plesso / Reparto (solo CEO)
+  // Reparti (solo CEO)
   const [deptHospital, setDeptHospital] = useState('AOM');
   const [deptSite, setDeptSite] = useState('');
   const [deptName, setDeptName] = useState('');
   const [deptMsg, setDeptMsg] = useState('');
 
-  // Stato Stanze (con colore stanza)
+  // Stanze
   const [rooms, setRooms] = useState([]);
-  const [editingRoomId, setEditingRoomId] = useState(null);
+  const [editRoomId, setEditRoomId] = useState(null);
   const [roomName, setRoomName] = useState('');
   const [roomDesc, setRoomDesc] = useState('');
-  const [roomColor, setRoomColor] = useState(COLOR_PRESETS[0]);
+  const [roomColor, setRoomColor] = useState(COLORS[0]);
   const [roomMsg, setRoomMsg] = useState('');
 
-  // Stato Prestazioni (illimitate, con colore attività e condivisione reparti)
-  const [editingId, setEditingId] = useState(null);
+  // Prestazioni
+  const [editId, setEditId] = useState(null);
   const [name, setName] = useState('');
   const [roomId, setRoomId] = useState('');
-  const [color, setColor] = useState(COLOR_PRESETS[4]);
-  const [gridPosition, setGridPosition] = useState(1);
+  const [color, setColor] = useState(COLORS[4]);
+  const [gridPos, setGridPos] = useState(1);
   const [openDays, setOpenDays] = useState([1, 2, 3, 4, 5]);
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('13:00');
-  const [slotDuration, setSlotDuration] = useState(15);
+  const [slotDur, setSlotDur] = useState(15);
   const [allowExtra, setAllowExtra] = useState(true);
   const [active, setActive] = useState(true);
   const [sharedDeptIds, setSharedDeptIds] = useState([]);
   const [allSharedMap, setAllSharedMap] = useState({});
   const [msg, setMsg] = useState('');
-  const [conflictError, setConflictError] = useState('');
+  const [conflictErr, setConflictErr] = useState('');
 
-  // Stato Chiusure
+  // Chiusure & Utenti
   const [closures, setClosures] = useState([]);
   const [closureClinicId, setClosureClinicId] = useState('');
   const [closureDate, setClosureDate] = useState('');
   const [closureReason, setClosureReason] = useState('');
-
-  // Stato Utenti, Reparti accessibili (flag) & Extra Slot
   const [users, setUsers] = useState([]);
   const [userExtraDepts, setUserExtraDepts] = useState({});
   const [extraStats, setExtraStats] = useState([]);
@@ -105,29 +92,20 @@ export default function AdminPanel({
   async function createDepartment(e) {
     e.preventDefault();
     setDeptMsg('');
-    const cleanHosp = deptHospital.trim();
-    const cleanSite = deptSite.trim();
-    const cleanName = deptName.trim();
-    if (!cleanHosp || !cleanSite || !cleanName) return;
-
-    const fullName = `${cleanName} — ${cleanSite} (${cleanHosp})`;
+    const fullName = `${deptName.trim()} — ${deptSite.trim()} (${deptHospital.trim()})`;
     const { data, error } = await supabase
       .from('departments')
       .insert({
         name: fullName,
-        hospital: cleanHosp,
-        site: cleanSite,
-        description: `${cleanHosp} • Plesso ${cleanSite}`,
+        hospital: deptHospital.trim(),
+        site: deptSite.trim(),
+        description: `${deptHospital.trim()} • Plesso ${deptSite.trim()}`,
         active: true,
       })
       .select()
       .single();
 
-    if (error) {
-      setDeptMsg('Esiste già un reparto con questi dati.');
-      return;
-    }
-
+    if (error) return setDeptMsg('Esiste già un reparto con questi dati.');
     setDeptName('');
     setDeptSite('');
     setDeptMsg(`Reparto "${fullName}" creato.`);
@@ -136,30 +114,17 @@ export default function AdminPanel({
   }
 
   async function loadRooms() {
-    if (!activeDepartmentId) return;
-    const { data } = await supabase
-      .from('rooms')
-      .select('*')
-      .eq('department_id', activeDepartmentId)
-      .order('name', { ascending: true });
+    const { data } = await supabase.from('rooms').select('*').eq('department_id', activeDepartmentId).order('name');
     setRooms(data || []);
   }
 
   async function loadClinicShares() {
-    const clinicIds = clinics.map((c) => c.id);
-    if (clinicIds.length === 0) {
-      setAllSharedMap({});
-      return;
-    }
-    const { data } = await supabase
-      .from('clinic_departments')
-      .select('clinic_id, department_id')
-      .in('clinic_id', clinicIds);
-
+    const ids = clinics.map((c) => c.id);
+    if (!ids.length) return setAllSharedMap({});
+    const { data } = await supabase.from('clinic_departments').select('clinic_id, department_id').in('clinic_id', ids);
     const map = {};
-    (data || []).forEach((row) => {
-      if (!map[row.clinic_id]) map[row.clinic_id] = [];
-      map[row.clinic_id].push(row.department_id);
+    (data || []).forEach((r) => {
+      map[r.clinic_id] = [...(map[r.clinic_id] || []), r.department_id];
     });
     setAllSharedMap(map);
   }
@@ -174,144 +139,99 @@ export default function AdminPanel({
       department_id: activeDepartmentId,
       active: true,
     };
-
-    if (editingRoomId) {
-      await supabase.from('rooms').update(payload).eq('id', editingRoomId);
+    if (editRoomId) {
+      await supabase.from('rooms').update(payload).eq('id', editRoomId);
       setRoomMsg('Stanza aggiornata.');
     } else {
       await supabase.from('rooms').insert(payload);
       setRoomMsg('Nuova stanza creata.');
     }
-
-    setEditingRoomId(null);
+    setEditRoomId(null);
     setRoomName('');
     setRoomDesc('');
-    setRoomColor(COLOR_PRESETS[(rooms.length + 1) % COLOR_PRESETS.length]);
+    setRoomColor(COLORS[(rooms.length + 1) % COLORS.length]);
     loadRooms();
     onRefreshClinics();
   }
 
-  function startEditRoom(r) {
-    setEditingRoomId(r.id);
-    setRoomName(r.name);
-    setRoomDesc(r.description || '');
-    setRoomColor(r.color || COLOR_PRESETS[0]);
-    setRoomMsg('');
-  }
-
   async function deleteRoom(id) {
-    if (!window.confirm('Eliminare questa stanza? Le prestazioni associate resteranno salvate senza stanza assegnata.')) {
-      return;
-    }
+    if (!window.confirm('Eliminare questa stanza?')) return;
     await supabase.from('rooms').delete().eq('id', id);
     loadRooms();
     onRefreshClinics();
   }
 
-  function resetClinicForm() {
-    setEditingId(null);
+  function resetClinic() {
+    setEditId(null);
     setName('');
     setRoomId('');
-    setColor(COLOR_PRESETS[clinics.length % COLOR_PRESETS.length]);
-    setGridPosition(clinics.length + 1);
+    setColor(COLORS[clinics.length % COLORS.length]);
+    setGridPos(clinics.length + 1);
     setOpenDays([1, 2, 3, 4, 5]);
     setStartTime('08:00');
     setEndTime('13:00');
-    setSlotDuration(15);
+    setSlotDur(15);
     setAllowExtra(true);
     setActive(true);
     setSharedDeptIds([]);
-    setConflictError('');
+    setConflictErr('');
   }
 
   function startEditClinic(c) {
-    setEditingId(c.id);
+    setEditId(c.id);
     setName(c.name);
     setRoomId(c.room_id || '');
-    setColor(c.color || COLOR_PRESETS[0]);
-    setGridPosition(c.grid_position || 1);
+    setColor(c.color || COLORS[0]);
+    setGridPos(c.grid_position || 1);
     setOpenDays(c.open_days || [1, 2, 3, 4, 5]);
     setStartTime(c.start_time.slice(0, 5));
     setEndTime(c.end_time.slice(0, 5));
-    setSlotDuration(c.slot_duration);
+    setSlotDur(c.slot_duration);
     setAllowExtra(c.allow_extra_slots);
     setActive(c.active);
     setSharedDeptIds(allSharedMap[c.id] || []);
     setMsg('');
-    setConflictError('');
+    setConflictErr('');
   }
 
-  function toggleDay(dayId) {
-    setOpenDays((prev) =>
-      prev.includes(dayId) ? prev.filter((d) => d !== dayId) : [...prev, dayId].sort()
-    );
-  }
-
-  function toggleSharedDept(deptId) {
-    setSharedDeptIds((prev) =>
-      prev.includes(deptId) ? prev.filter((id) => id !== deptId) : [...prev, deptId]
-    );
-  }
-
-  function findRoomConflict() {
+  function findConflict() {
     if (!roomId || !active) return null;
-
-    const newStart = timeToMinutes(startTime);
-    const newEnd = timeToMinutes(endTime);
-    if (newEnd <= newStart) {
-      return 'L’orario di fine deve essere successivo a quello di inizio.';
-    }
-
-    const sameRoomClinics = clinics.filter(
-      (c) => c.room_id === roomId && c.active && c.id !== editingId
-    );
-
-    for (const other of sameRoomClinics) {
-      const sharedDays = (other.open_days || []).filter((d) => openDays.includes(d));
-      if (sharedDays.length === 0) continue;
-
-      const otherStart = timeToMinutes(other.start_time);
-      const otherEnd = timeToMinutes(other.end_time);
-      const overlaps = newStart < otherEnd && otherStart < newEnd;
-
-      if (overlaps) {
-        const roomNameObj = rooms.find((r) => r.id === roomId)?.name || 'questa stanza';
-        return `Sovrapposizione in ${roomNameObj}: "${other.name}" occupa già ${formatDays(sharedDays)} dalle ${other.start_time.slice(0, 5)} alle ${other.end_time.slice(0, 5)}.`;
+    const s = toMin(startTime);
+    const e = toMin(endTime);
+    if (e <= s) return 'L’orario di fine deve essere successivo a quello di inizio.';
+    for (const o of clinics.filter((c) => c.room_id === roomId && c.active && c.id !== editId)) {
+      const shared = (o.open_days || []).filter((d) => openDays.includes(d));
+      if (shared.length && s < toMin(o.end_time) && toMin(o.start_time) < e) {
+        return `Sovrapposizione con "${o.name}" (${fmtDays(shared)} ${o.start_time.slice(0, 5)}–${o.end_time.slice(0, 5)}).`;
       }
     }
-
     return null;
   }
 
   async function saveClinic(e) {
     e.preventDefault();
     setMsg('');
-    setConflictError('');
-
-    const conflict = findRoomConflict();
-    if (conflict) {
-      setConflictError(conflict);
-      return;
-    }
+    setConflictErr('');
+    const err = findConflict();
+    if (err) return setConflictErr(err);
 
     const payload = {
       name: name.trim(),
       department_id: activeDepartmentId,
       room_id: roomId || null,
       color,
-      grid_position: Math.max(1, Number(gridPosition) || 1),
+      grid_position: Math.max(1, Number(gridPos) || 1),
       open_days: openDays,
       start_time: startTime,
       end_time: endTime,
-      slot_duration: Number(slotDuration),
+      slot_duration: Number(slotDur),
       allow_extra_slots: allowExtra,
       active,
     };
 
-    let savedId = editingId;
-
-    if (editingId) {
-      await supabase.from('clinics').update(payload).eq('id', editingId);
+    let savedId = editId;
+    if (editId) {
+      await supabase.from('clinics').update(payload).eq('id', editId);
       setMsg('Prestazione aggiornata.');
     } else {
       const { data } = await supabase.from('clinics').insert(payload).select().single();
@@ -319,40 +239,24 @@ export default function AdminPanel({
       setMsg('Nuova prestazione creata.');
     }
 
-    // Aggiorna la condivisione con altri reparti
     if (savedId) {
       await supabase.from('clinic_departments').delete().eq('clinic_id', savedId);
-      const cleanShared = sharedDeptIds.filter((id) => id !== activeDepartmentId);
-      if (cleanShared.length > 0) {
-        await supabase.from('clinic_departments').insert(
-          cleanShared.map((deptId) => ({
-            clinic_id: savedId,
-            department_id: deptId,
-          }))
-        );
+      const extra = sharedDeptIds.filter((id) => id !== activeDepartmentId);
+      if (extra.length) {
+        await supabase.from('clinic_departments').insert(extra.map((d) => ({ clinic_id: savedId, department_id: d })));
       }
     }
-
-    resetClinicForm();
+    resetClinic();
     onRefreshClinics();
     loadClinicShares();
   }
 
   async function loadClosures() {
-    const clinicIds = clinics.map((c) => c.id);
-    if (clinicIds.length === 0) {
-      setClosures([]);
-      return;
-    }
-    const { data } = await supabase
-      .from('clinic_closures')
-      .select('*, clinics(name)')
-      .in('clinic_id', clinicIds)
-      .order('closure_date', { ascending: true });
+    const ids = clinics.map((c) => c.id);
+    if (!ids.length) return setClosures([]);
+    const { data } = await supabase.from('clinic_closures').select('*, clinics(name)').in('clinic_id', ids).order('closure_date');
     setClosures(data || []);
-    if (!closureClinicId && clinics.length > 0) {
-      setClosureClinicId(clinics[0].id);
-    }
+    if (!closureClinicId && clinics.length) setClosureClinicId(clinics[0].id);
   }
 
   async function addClosure(e) {
@@ -369,45 +273,32 @@ export default function AdminPanel({
     loadClosures();
   }
 
-  async function removeClosure(id) {
-    await supabase.from('clinic_closures').delete().eq('id', id);
-    loadClosures();
-  }
-
   async function loadUsersAndStats() {
-    const [{ data: profilesData }, { data: extraAccessData }, { data: extraData }] = await Promise.all([
-      supabase.from('profiles').select('*').order('full_name', { ascending: true }),
+    const [{ data: profs }, { data: acc }, { data: ext }] = await Promise.all([
+      supabase.from('profiles').select('*').order('full_name'),
       supabase.from('profile_departments').select('profile_id, department_id'),
-      isCEO
-        ? supabase.from('appointments').select('created_by, appointment_date').eq('is_extra_slot', true)
-        : Promise.resolve({ data: [] }),
+      isCEO ? supabase.from('appointments').select('created_by').eq('is_extra_slot', true) : Promise.resolve({ data: [] }),
     ]);
-
-    const profs = profilesData || [];
-    setUsers(profs);
-
-    const accessMap = {};
-    (extraAccessData || []).forEach((row) => {
-      if (!accessMap[row.profile_id]) accessMap[row.profile_id] = [];
-      accessMap[row.profile_id].push(row.department_id);
+    setUsers(profs || []);
+    const map = {};
+    (acc || []).forEach((r) => {
+      map[r.profile_id] = [...(map[r.profile_id] || []), r.department_id];
     });
-    setUserExtraDepts(accessMap);
+    setUserExtraDepts(map);
 
     if (isCEO) {
-      const counts = {};
-      (extraData || []).forEach((row) => {
-        if (!row.created_by) return;
-        counts[row.created_by] = (counts[row.created_by] || 0) + 1;
+      const cnt = {};
+      (ext || []).forEach((r) => {
+        if (r.created_by) cnt[r.created_by] = (cnt[r.created_by] || 0) + 1;
       });
-
-      const stats = Object.entries(counts)
-        .map(([uid, count]) => {
-          const u = profs.find((p) => p.id === uid);
-          return { name: u?.full_name || u?.username || 'Utente', count };
-        })
-        .sort((a, b) => b.count - a.count);
-
-      setExtraStats(stats);
+      setExtraStats(
+        Object.entries(cnt)
+          .map(([uid, count]) => {
+            const u = (profs || []).find((p) => p.id === uid);
+            return { name: u?.full_name || u?.username || 'Utente', count };
+          })
+          .sort((a, b) => b.count - a.count)
+      );
     }
   }
 
@@ -417,187 +308,271 @@ export default function AdminPanel({
   }
 
   async function toggleUserExtraDept(uid, deptId) {
-    const currentList = userExtraDepts[uid] || [];
-    const hasAccess = currentList.includes(deptId);
-
-    if (hasAccess) {
-      await supabase
-        .from('profile_departments')
-        .delete()
-        .eq('profile_id', uid)
-        .eq('department_id', deptId);
-      setUserExtraDepts((prev) => ({
-        ...prev,
-        [uid]: (prev[uid] || []).filter((id) => id !== deptId),
-      }));
+    const has = (userExtraDepts[uid] || []).includes(deptId);
+    if (has) {
+      await supabase.from('profile_departments').delete().eq('profile_id', uid).eq('department_id', deptId);
+      setUserExtraDepts((p) => ({ ...p, [uid]: (p[uid] || []).filter((id) => id !== deptId) }));
     } else {
-      await supabase.from('profile_departments').insert({
-        profile_id: uid,
-        department_id: deptId,
-      });
-      setUserExtraDepts((prev) => ({
-        ...prev,
-        [uid]: [...(prev[uid] || []), deptId],
-      }));
+      await supabase.from('profile_departments').insert({ profile_id: uid, department_id: deptId });
+      setUserExtraDepts((p) => ({ ...p, [uid]: [...(p[uid] || []), deptId] }));
     }
   }
 
-  async function handleCopyLink() {
-    try {
-      await navigator.clipboard.writeText(APP_URL);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    } catch {
-      setCopied(false);
-    }
-  }
-
-  const roomMap = {};
-  rooms.forEach((r) => {
-    roomMap[r.id] = r;
-  });
-
-  const deptNameMap = {};
-  departments.forEach((d) => {
-    deptNameMap[d.id] = d.name;
-  });
-
-  // Modello blindato: il CEO può flaggare tutti i reparti, il Master solo quelli che gestisce
-  const flaggableDepartments = isCEO ? departments : accessibleDepartments;
-
-  const selectedRoomObj = roomMap[roomId] || null;
-  const activeDeptName = deptNameMap[activeDepartmentId] || 'Reparto';
-  const otherDepartments = departments.filter((d) => d.id !== activeDepartmentId);
+  const roomMap = Object.fromEntries(rooms.map((r) => [r.id, r]));
+  const deptMap = Object.fromEntries(departments.map((d) => [d.id, d.name]));
+  const flaggableDepts = isCEO ? departments : accessibleDepartments;
+  const otherDepts = departments.filter((d) => d.id !== activeDepartmentId);
+  const activeDeptName = deptMap[activeDepartmentId] || 'Reparto';
   const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=16&data=${encodeURIComponent(APP_URL)}`;
 
   return (
     <div>
-      {/* MENU SEZIONI */}
       <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
         {isCEO && (
-          <button
-            className={`up-btn ${tab === 'departments' ? 'primary' : 'outline'}`}
-            style={{ flex: 1, minWidth: 95 }}
-            onClick={() => setTab('departments')}
-          >
+          <button className={`up-btn ${tab === 'departments' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('departments')}>
             Reparti
           </button>
         )}
-        <button
-          className={`up-btn ${tab === 'rooms' ? 'primary' : 'outline'}`}
-          style={{ flex: 1, minWidth: 95 }}
-          onClick={() => setTab('rooms')}
-        >
-          Stanze
+        <button className={`up-btn ${tab === 'rooms' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('rooms')}>Stanze</button>
+        <button className={`up-btn ${tab === 'clinics' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('clinics')}>Prestazioni</button>
+        <button className={`up-btn ${tab === 'closures' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('closures')}>Chiusure</button>
+        <button className={`up-btn ${tab === 'users' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('users')}>
+          {isCEO ? 'Utenti & Extra' : 'Accessi'}
         </button>
-        <button
-          className={`up-btn ${tab === 'clinics' ? 'primary' : 'outline'}`}
-          style={{ flex: 1, minWidth: 95 }}
-          onClick={() => setTab('clinics')}
-        >
-          Prestazioni
-        </button>
-        <button
-          className={`up-btn ${tab === 'closures' ? 'primary' : 'outline'}`}
-          style={{ flex: 1, minWidth: 95 }}
-          onClick={() => setTab('closures')}
-        >
-          Chiusure
-        </button>
-        <button
-          className={`up-btn ${tab === 'users' ? 'primary' : 'outline'}`}
-          style={{ flex: 1, minWidth: 95 }}
-          onClick={() => setTab('users')}
-        >
-          {isCEO ? 'Utenti & Extra' : 'Accessi Utenti'}
-        </button>
-        <button
-          className={`up-btn ${tab === 'qr' ? 'primary' : 'outline'}`}
-          style={{ flex: 1, minWidth: 95 }}
-          onClick={() => setTab('qr')}
-        >
-          QR Code
-        </button>
+        <button className={`up-btn ${tab === 'qr' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('qr')}>QR Code</button>
       </div>
 
-      {/* TAB 0: OSPEDALI, PLESSI & REPARTI (SOLO CEO) */}
       {tab === 'departments' && isCEO && (
         <div>
           <div className="up-card">
             <h3 style={{ marginTop: 0 }}>Nuovo Ospedale / Plesso / Reparto</h3>
-            <p className="up-muted" style={{ marginBottom: 14 }}>
-              Crea una nuova cartella reparto indipendente specificando Azienda/Ospedale, Plesso e Reparto.
-            </p>
             <form onSubmit={createDepartment} className="up-form">
-              <label className="up-label">
-                Ospedale / Azienda
-                <input
-                  className="up-input"
-                  placeholder="es. AOM, San Martino, Galliera"
-                  value={deptHospital}
-                  onChange={(e) => setDeptHospital(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="up-label">
-                Plesso / Presidio
-                <input
-                  className="up-input"
-                  placeholder="es. Villa Scassi, Micone, Gallino"
-                  value={deptSite}
-                  onChange={(e) => setDeptSite(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="up-label">
-                Reparto
-                <input
-                  className="up-input"
-                  placeholder="es. Urologia, Oncologia, Cardiologia"
-                  value={deptName}
-                  onChange={(e) => setDeptName(e.target.value)}
-                  required
-                />
-              </label>
+              <label className="up-label">Ospedale / Azienda<input className="up-input" value={deptHospital} onChange={(e) => setDeptHospital(e.target.value)} required /></label>
+              <label className="up-label">Plesso<input className="up-input" placeholder="es. Villa Scassi" value={deptSite} onChange={(e) => setDeptSite(e.target.value)} required /></label>
+              <label className="up-label">Reparto<input className="up-input" placeholder="es. Oncologia" value={deptName} onChange={(e) => setDeptName(e.target.value)} required /></label>
               {deptMsg && <div className="up-alert success">{deptMsg}</div>}
-              <button type="submit" className="up-btn primary full">
-                Crea Reparto
-              </button>
+              <button type="submit" className="up-btn primary full">Crea Reparto</button>
+            </form>
+          </div>
+          <div className="up-card">
+            <h3 style={{ marginTop: 0 }}>Reparti ({departments.length})</h3>
+            {departments.map((d) => (
+              <div key={d.id} className="patient-header" style={{ padding: '10px 0', borderTop: '1px solid #27272a' }}>
+                <div>
+                  <strong>{d.name}</strong>
+                  {d.id === activeDepartmentId && <span className="tag done" style={{ marginLeft: 8 }}>Attivo</span>}
+                </div>
+                {d.id !== activeDepartmentId && (
+                  <button className="up-btn outline" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => onSelectDepartment?.(d.id)}>Apri</button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'rooms' && (
+        <div>
+          <div className="up-card">
+            <h3 style={{ marginTop: 0 }}>{editRoomId ? 'Modifica Stanza' : `Nuova Stanza — ${activeDeptName}`}</h3>
+            <form onSubmit={saveRoom} className="up-form">
+              <label className="up-label">Nome Stanza<input className="up-input" placeholder="es. Stanza 1 - Endoscopia" value={roomName} onChange={(e) => setRoomName(e.target.value)} required /></label>
+              <div>
+                <span className="up-label" style={{ marginBottom: 6 }}>Colore Stanza (1° colore)</span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {COLORS.map((c) => (
+                    <button key={c} type="button" onClick={() => setRoomColor(c)} style={{ width: 28, height: 28, borderRadius: '50%', background: c, border: roomColor === c ? '3px solid #facc15' : '2px solid #27272a', cursor: 'pointer' }} />
+                  ))}
+                </div>
+              </div>
+              <label className="up-label">Note / Piano<input className="up-input" value={roomDesc} onChange={(e) => setRoomDesc(e.target.value)} /></label>
+              {roomMsg && <div className="up-alert success">{roomMsg}</div>}
+              <div style={{ display: 'flex', gap: 8 }}>
+                {editRoomId && <button type="button" className="up-btn outline" onClick={() => { setEditRoomId(null); setRoomName(''); setRoomDesc(''); }}>Annulla</button>}
+                <button type="submit" className="up-btn primary" style={{ flex: 1 }}>{editRoomId ? 'Salva Stanza' : 'Crea Stanza'}</button>
+              </div>
             </form>
           </div>
 
+          {rooms.map((r) => (
+            <div key={r.id} className="up-card" style={{ borderLeft: `4px solid ${r.color || '#3b82f6'}` }}>
+              <div className="patient-header">
+                <div>
+                  <strong>{r.name}</strong>
+                  {r.description && <div className="up-muted" style={{ fontSize: 12 }}>{r.description}</div>}
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button className="up-btn outline" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => { setEditRoomId(r.id); setRoomName(r.name); setRoomDesc(r.description || ''); setRoomColor(r.color || COLORS[0]); }}>Modifica</button>
+                  <button className="up-btn outline" style={{ padding: '5px 10px', fontSize: 12, color: '#fca5a5' }} onClick={() => deleteRoom(r.id)}>Elimina</button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'clinics' && (
+        <div>
           <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>Reparti attivi ({departments.length})</h3>
-            {departments.map((d) => {
-              const isCurrent = d.id === activeDepartmentId;
+            <h3 style={{ marginTop: 0 }}>{editId ? 'Modifica Prestazione' : `Nuova Prestazione — ${activeDeptName}`}</h3>
+            <form onSubmit={saveClinic} className="up-form">
+              <label className="up-label">Nome Prestazione<input className="up-input" value={name} onChange={(e) => setName(e.target.value)} required /></label>
+              <label className="up-label">
+                Stanza fisica (1° colore)
+                <select className="up-select" value={roomId} onChange={(e) => { setRoomId(e.target.value); setConflictErr(''); }}>
+                  <option value="">— Nessuna stanza —</option>
+                  {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              </label>
+              <div>
+                <span className="up-label" style={{ marginBottom: 6 }}>Colore Attività (2° colore)</span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {COLORS.map((c) => (
+                    <button key={c} type="button" onClick={() => setColor(c)} style={{ width: 28, height: 28, borderRadius: '50%', background: c, border: color === c ? '3px solid #facc15' : '2px solid #27272a', cursor: 'pointer' }} />
+                  ))}
+                </div>
+              </div>
+              <div className="day-pills">
+                {DAYS.map((d) => (
+                  <button key={d.id} type="button" className={`day-pill ${openDays.includes(d.id) ? 'active' : ''}`} onClick={() => setOpenDays((p) => (p.includes(d.id) ? p.filter((x) => x !== d.id) : [...p, d.id].sort()))}>
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label className="up-label">Inizio<input type="time" className="up-input" value={startTime} onChange={(e) => setStartTime(e.target.value)} /></label>
+                <label className="up-label">Fine<input type="time" className="up-input" value={endTime} onChange={(e) => setEndTime(e.target.value)} /></label>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label className="up-label">
+                  Slot (min)
+                  <select className="up-select" value={slotDur} onChange={(e) => setSlotDur(e.target.value)}>
+                    {[15, 20, 30, 45, 60].map((m) => <option key={m} value={m}>{m} min</option>)}
+                  </select>
+                </label>
+                <label className="up-label">Ordine (1, 2, 3...)<input type="number" min="1" className="up-input" value={gridPos} onChange={(e) => setGridPos(e.target.value)} required /></label>
+              </div>
+              {otherDepts.length > 0 && (
+                <div style={{ padding: 10, background: '#18181d', borderRadius: 10, border: '1px solid #27272a' }}>
+                  <span className="up-label" style={{ marginBottom: 6 }}>Condividi con altri reparti</span>
+                  {otherDepts.map((d) => (
+                    <label key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginTop: 4 }}>
+                      <input type="checkbox" checked={sharedDeptIds.includes(d.id)} onChange={() => setSharedDeptIds((p) => (p.includes(d.id) ? p.filter((x) => x !== d.id) : [...p, d.id]))} />
+                      {d.name}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={allowExtra} onChange={(e) => setAllowExtra(e.target.checked)} />Consenti Extra Slot</label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />Prestazione attiva</label>
+              {conflictErr && <div className="up-alert error">{conflictErr}</div>}
+              {msg && <div className="up-alert success">{msg}</div>}
+              <div style={{ display: 'flex', gap: 8 }}>
+                {editId && <button type="button" className="up-btn outline" onClick={resetClinic}>Annulla</button>}
+                <button type="submit" className="up-btn primary" style={{ flex: 1 }}>{editId ? 'Salva modifiche' : 'Crea Prestazione'}</button>
+              </div>
+            </form>
+          </div>
+
+          {clinics.map((c) => {
+            const r = roomMap[c.room_id] || c.rooms;
+            const ext = c.department_id !== activeDepartmentId;
+            return (
+              <div key={c.id} className="patient-row">
+                <div className="patient-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span style={{ width: 22, height: 14, borderRadius: 4, background: r ? `linear-gradient(90deg, ${r.color || '#3b82f6'} 50%, ${c.color} 50%)` : c.color, display: 'inline-block' }} />
+                    <div>
+                      <strong>{c.name}</strong>
+                      {r && <span className="tag" style={{ background: 'rgba(250,204,21,0.14)', color: '#facc15', marginLeft: 6 }}>{r.name}</span>}
+                      {(ext || (allSharedMap[c.id] || []).length > 0) && <span className="tag done" style={{ marginLeft: 6 }}>Condivisa</span>}
+                      <div className="up-muted" style={{ fontSize: 12 }}>{fmtDays(c.open_days)} • {c.start_time.slice(0, 5)}–{c.end_time.slice(0, 5)} • {c.slot_duration} min</div>
+                    </div>
+                  </div>
+                  {!ext && <button className="up-btn outline" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => startEditClinic(c)}>Modifica</button>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'closures' && (
+        <div>
+          <div className="up-card">
+            <h3 style={{ marginTop: 0 }}>Chiudi prestazione</h3>
+            <form onSubmit={addClosure} className="up-form">
+              <select className="up-select" value={closureClinicId} onChange={(e) => setClosureClinicId(e.target.value)}>
+                {clinics.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <input type="date" className="up-input" value={closureDate} onChange={(e) => setClosureDate(e.target.value)} required />
+              <input className="up-input" placeholder="Motivo (opzionale)" value={closureReason} onChange={(e) => setClosureReason(e.target.value)} />
+              <button type="submit" className="up-btn danger full">Chiudi in questa data</button>
+            </form>
+          </div>
+          {closures.map((cl) => (
+            <div key={cl.id} className="patient-row">
+              <div className="patient-header">
+                <div><strong>{cl.clinics?.name}</strong> — {formatDateIT(cl.closure_date)}<div className="up-muted" style={{ fontSize: 12 }}>{cl.reason}</div></div>
+                <button className="up-btn outline" style={{ padding: '5px 10px', fontSize: 12 }} onClick={async () => { await supabase.from('clinic_closures').delete().eq('id', cl.id); loadClosures(); }}>Rimuovi</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'users' && (
+        <div>
+          {isCEO && (
+            <div className="up-card">
+              <h3 style={{ marginTop: 0 }}>Extra Slot</h3>
+              {extraStats.length === 0 ? <p className="up-muted">Nessun extra slot registrato.</p> : extraStats.map((s) => (
+                <div key={s.name} className="patient-header" style={{ padding: '6px 0', borderBottom: '1px solid #27272a' }}>
+                  <span>{s.name}</span><span className="tag extra">{s.count} extra</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="up-card">
+            <h3 style={{ marginTop: 0 }}>{isCEO ? `Utenti (${users.length})` : `Accessi al Reparto (${users.length})`}</h3>
+            {users.map((u) => {
+              const extraList = userExtraDepts[u.id] || [];
+              const otherFlag = flaggableDepts.filter((d) => d.id !== u.department_id);
               return (
-                <div
-                  key={d.id}
-                  className="patient-header"
-                  style={{
-                    padding: '10px 0',
-                    borderTop: '1px solid #27272a',
-                  }}
-                >
-                  <div>
-                    <strong>{d.name}</strong>
-                    {isCurrent && (
-                      <span className="tag done" style={{ marginLeft: 8 }}>Attivo</span>
-                    )}
-                    {d.hospital && (
-                      <div className="up-muted" style={{ fontSize: 12 }}>
-                        {d.hospital} {d.site ? `• ${d.site}` : ''}
-                      </div>
+                <div key={u.id} style={{ padding: '12px 0', borderBottom: '1px solid #27272a', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="patient-header">
+                    <div>
+                      <strong>{u.full_name || u.username}</strong>
+                      <div className="up-muted" style={{ fontSize: 12 }}>{u.username} • {u.role}</div>
+                    </div>
+                    {isCEO && (
+                      <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <input type="checkbox" checked={!!u.active} onChange={(e) => updateUser(u.id, { active: e.target.checked })} />Attivo
+                      </label>
                     )}
                   </div>
-                  {!isCurrent && (
-                    <button
-                      className="up-btn outline"
-                      style={{ padding: '6px 12px', fontSize: 12 }}
-                      onClick={() => onSelectDepartment && onSelectDepartment(d.id)}
-                    >
-                      Apri reparto
-                    </button>
+                  {isCEO && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <select className="up-select" value={u.department_id || ''} onChange={(e) => updateUser(u.id, { department_id: e.target.value || null })}>
+                        <option value="">— Reparto —</option>
+                        {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                      </select>
+                      <select className="up-select" value={u.role || 'Medico'} onChange={(e) => updateUser(u.id, { role: e.target.value })}>
+                        {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    </div>
+                  )}
+                  {otherFlag.length > 0 && u.role !== 'CEO' && (
+                    <div style={{ background: '#18181d', padding: 8, borderRadius: 10, border: '1px solid #27272a' }}>
+                      <span className="up-muted" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>Accesso aggiuntivo:</span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                        {otherFlag.map((d) => (
+                          <label key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                            <input type="checkbox" checked={extraList.includes(d.id)} onChange={() => toggleUserExtraDept(u.id, d.id)} />{d.name}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               );
@@ -606,117 +581,17 @@ export default function AdminPanel({
         </div>
       )}
 
-      {/* TAB 1: STANZE FISICHE (PRIMO COLORE) */}
-      {tab === 'rooms' && (
-        <div>
-          <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>
-              {editingRoomId ? 'Modifica Stanza' : `Nuova Stanza — ${activeDeptName}`}
-            </h3>
-            <p className="up-muted" style={{ marginBottom: 14 }}>
-              Il colore della stanza sarà il <strong>primo colore</strong> visibile sui pulsanti delle prestazioni che si svolgono qui dentro.
-            </p>
-            <form onSubmit={saveRoom} className="up-form">
-              <label className="up-label">
-                Nome Stanza
-                <input
-                  className="up-input"
-                  placeholder="es. Stanza 1 - Endoscopia"
-                  value={roomName}
-                  onChange={(e) => setRoomName(e.target.value)}
-                  required
-                />
-              </label>
-
-              <div>
-                <span className="up-label" style={{ marginBottom: 6 }}>Colore Stanza (1° colore)</span>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {COLOR_PRESETS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setRoomColor(c)}
-                      style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: '50%',
-                        background: c,
-                        border: roomColor === c ? '3px solid #facc15' : '2px solid #27272a',
-                        cursor: 'pointer',
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <label className="up-label">
-                Note / Piano (opzionale)
-                <input
-                  className="up-input"
-                  placeholder="es. Piano 2, lato ambulatori"
-                  value={roomDesc}
-                  onChange={(e) => setRoomDesc(e.target.value)}
-                />
-              </label>
-
-              {roomMsg && <div className="up-alert success">{roomMsg}</div>}
-              <div style={{ display: 'flex', gap: 10 }}>
-                {editingRoomId && (
-                  <button
-                    type="button"
-                    className="up-btn outline"
-                    onClick={() => {
-                      setEditingRoomId(null);
-                      setRoomName('');
-                      setRoomDesc('');
-                    }}
-                  >
-                    Annulla
-                  </button>
-                )}
-                <button type="submit" className="up-btn primary" style={{ flex: 1 }}>
-                  {editingRoomId ? 'Salva Stanza' : 'Crea Stanza'}
-                </button>
-              </div>
-            </form>
+      {tab === 'qr' && (
+        <div className="up-card" style={{ textAlign: 'center' }}>
+          <h3 style={{ marginTop: 0 }}>Installa Upoint</h3>
+          <div style={{ background: '#ffffff', padding: 14, borderRadius: 16, display: 'inline-block', margin: '12px 0' }}>
+            <img src={qrSrc} alt="QR Code Upoint" style={{ width: 220, height: 220, display: 'block' }} />
           </div>
-
-          {rooms.length === 0 && (
-            <div className="up-card" style={{ textAlign: 'center' }}>
-              <p className="up-muted">Nessuna stanza creata in {activeDeptName}.</p>
-            </div>
-          )}
-
-          {rooms.map((r) => {
-            const assigned = clinics.filter((c) => c.room_id === r.id);
-            return (
-              <div key={r.id} className="up-card" style={{ borderLeft: `4px solid ${r.color || '#3b82f6'}` }}>
-                <div className="patient-header" style={{ marginBottom: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span
-                      style={{
-                        width: 14,
-                        height: 14,
-                        borderRadius: '50%',
-                        background: r.color || '#3b82f6',
-                        display: 'inline-block',
-                      }}
-                    />
-                    <div>
-                      <strong>{r.name}</strong>
-                      {r.description && (
-                        <div className="up-muted" style={{ fontSize: 12 }}>{r.description}</div>
-                      )}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      className="up-btn outline"
-                      style={{ padding: '5px 10px', fontSize: 12 }}
-                      onClick={() => startEditRoom(r)}
-                    >
-                      Modifica
-                    </button>
-                    <button
-                      className="up-btn outline"
-                      style={{ padding: '5px 10px', fontSize: 12, color: '#fca5a
+          <button className="up-btn primary full" onClick={async () => { await navigator.clipboard.writeText(APP_URL); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
+            {copied ? '✓ Link copiato!' : 'Copia link app'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
