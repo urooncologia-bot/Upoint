@@ -24,7 +24,6 @@ export default function EfficiencyDashboard({
   const isCEO = profile?.role === 'CEO';
   const isPrimario = Boolean(profile?.can_efficiency);
   const isAuthorized = isCEO || isPrimario;
-  const canEdit = isCEO || isPrimario;
 
   const [isMobileScreen, setIsMobileScreen] = useState(
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
@@ -35,7 +34,9 @@ export default function EfficiencyDashboard({
   const [startDate, setStartDate] = useState(() => shiftDaysISO(-30));
   const [endDate, setEndDate] = useState(() => shiftDaysISO(0));
 
-  // Sotto-schede plancia ('overview' | 'heatmap' | 'matrix' | 'inventory')
+  // Sotto-schede plancia:
+  // Primario -> solo 'overview' | 'heatmap'
+  // CEO -> 'overview' | 'heatmap' | 'matrix' | 'inventory'
   const [subTab, setSubTab] = useState('overview');
 
   // Dati caricati dal database
@@ -47,7 +48,7 @@ export default function EfficiencyDashboard({
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  // Stato Simulatore What-If
+  // Stato Simulatore What-If (solo CEO)
   const [simulatedOverrides, setSimulatedOverrides] = useState({});
 
   // Stato modale stampa Report
@@ -60,6 +61,12 @@ export default function EfficiencyDashboard({
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
+
+  useEffect(() => {
+    if (!isCEO && (subTab === 'matrix' || subTab === 'inventory')) {
+      setSubTab('overview');
+    }
+  }, [isCEO, subTab]);
 
   useEffect(() => {
     if (preset === '7d') {
@@ -143,7 +150,6 @@ export default function EfficiencyDashboard({
         : Promise.resolve({ data: [] }),
     ]);
 
-    // Sincronizza anche eventuali dispositivi "in_servizio" assegnati direttamente a una stanza
     const mergedMap = new Map();
     (rdData || []).forEach((item) => mergedMap.set(`${item.room_id}_${item.device_id}`, item));
     loadedDevices.forEach((dev) => {
@@ -169,7 +175,7 @@ export default function EfficiencyDashboard({
         matrix,
         startDate,
         endDate,
-        simulatedOverrides: canEdit ? simulatedOverrides : {},
+        simulatedOverrides: isCEO ? simulatedOverrides : {},
       }),
     [
       clinics,
@@ -182,7 +188,7 @@ export default function EfficiencyDashboard({
       startDate,
       endDate,
       simulatedOverrides,
-      canEdit,
+      isCEO,
     ]
   );
 
@@ -191,14 +197,15 @@ export default function EfficiencyDashboard({
       <div className="up-card" style={{ textAlign: 'center', padding: 32 }}>
         <h3 style={{ marginTop: 0 }}>Accesso non autorizzato</h3>
         <p className="up-muted" style={{ margin: 0 }}>
-          La sezione Efficientamento e Inventario Apparecchiature è riservata ai Primari abilitati e al CEO.
+          La sezione Efficientamento è riservata ai Primari abilitati e al CEO.
         </p>
       </div>
     );
   }
 
   const { kpis, clinicMetrics, heatmap, alerts } = analytics;
-  const isSimulated = canEdit && Object.keys(simulatedOverrides).length > 0;
+  const isSimulated = isCEO && Object.keys(simulatedOverrides).length > 0;
+  const effectiveTab = !isCEO && (subTab === 'matrix' || subTab === 'inventory') ? 'overview' : subTab;
 
   if (isMobileScreen) {
     return (
@@ -206,7 +213,7 @@ export default function EfficiencyDashboard({
         <div className="up-card" style={{ borderColor: 'rgba(250, 204, 21, 0.45)' }}>
           <h3 style={{ margin: '0 0 6px' }}>Efficientamento — {departmentName}</h3>
           <p className="up-muted" style={{ fontSize: 14, lineHeight: 1.5, margin: 0 }}>
-            La plancia completa (Mappa Termica, Matrice, What-If e Inventario) è ottimizzata per Tablet e PC.
+            La plancia completa è ottimizzata per Tablet e PC.
           </p>
         </div>
 
@@ -259,7 +266,9 @@ export default function EfficiencyDashboard({
         >
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 20 }}>Efficientamento & Dotazioni — {departmentName}</h2>
+              <h2 style={{ margin: 0, fontSize: 20 }}>
+                {isCEO ? `Efficientamento & Dotazioni — ${departmentName}` : `Efficientamento — ${departmentName}`}
+              </h2>
               <span
                 className="tag"
                 style={{
@@ -267,11 +276,13 @@ export default function EfficiencyDashboard({
                   color: '#facc15',
                 }}
               >
-                {isCEO ? 'CEO • Accesso Completo' : 'Primario • Gestione Reparto'}
+                {isCEO ? 'CEO • Accesso Completo' : 'Primario • Saturazione & Stanze'}
               </span>
             </div>
             <p className="up-muted" style={{ fontSize: 13, margin: '4px 0 0' }}>
-              Saturazione ambulatori, allocazione fisica delle stanze, simulazione What-If e inventario apparecchiature con codici aziendali.
+              {isCEO
+                ? 'Saturazione ambulatori, mappa termica stanze, simulazione What-If, matrice presidi e inventario apparecchiature.'
+                : 'Analisi di saturazione ambulatori, frequenza overbooking e mappa termica di occupazione delle stanze.'}
             </p>
           </div>
 
@@ -399,8 +410,8 @@ export default function EfficiencyDashboard({
         </div>
       </div>
 
-      {/* SIMULATORE WHAT-IF */}
-      {canEdit && (
+      {/* SIMULATORE WHAT-IF (SOLO CEO) */}
+      {isCEO && (
         <EfficiencyWhatIf
           clinics={clinics}
           rooms={rooms}
@@ -413,7 +424,7 @@ export default function EfficiencyDashboard({
             if (onRefreshClinics) await onRefreshClinics();
             await loadEfficiencyData();
           }}
-          canEdit={canEdit}
+          canEdit={isCEO}
         />
       )}
 
@@ -421,41 +432,48 @@ export default function EfficiencyDashboard({
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         <button
           type="button"
-          className={`up-btn ${subTab === 'overview' ? 'primary' : 'outline'}`}
+          className={`up-btn ${effectiveTab === 'overview' ? 'primary' : 'outline'}`}
           onClick={() => setSubTab('overview')}
         >
           1. Saturazione, Overbooking & Alert ({alerts.length})
         </button>
+
         <button
           type="button"
-          className={`up-btn ${subTab === 'heatmap' ? 'primary' : 'outline'}`}
+          className={`up-btn ${effectiveTab === 'heatmap' ? 'primary' : 'outline'}`}
           onClick={() => setSubTab('heatmap')}
         >
           2. Mappa Termica Stanze
         </button>
-        <button
-          type="button"
-          className={`up-btn ${subTab === 'matrix' ? 'primary' : 'outline'}`}
-          onClick={() => setSubTab('matrix')}
-        >
-          3. Matrice Prestazioni × Presidi/Device
-        </button>
-        <button
-          type="button"
-          className={`up-btn ${subTab === 'inventory' ? 'primary' : 'outline'}`}
-          onClick={() => setSubTab('inventory')}
-        >
-          4. Inventario Apparecchiature & Arredi ({devices.length})
-        </button>
+
+        {isCEO && (
+          <button
+            type="button"
+            className={`up-btn ${effectiveTab === 'matrix' ? 'primary' : 'outline'}`}
+            onClick={() => setSubTab('matrix')}
+          >
+            3. Matrice Prestazioni × Presidi/Device
+          </button>
+        )}
+
+        {isCEO && (
+          <button
+            type="button"
+            className={`up-btn ${effectiveTab === 'inventory' ? 'primary' : 'outline'}`}
+            onClick={() => setSubTab('inventory')}
+          >
+            4. Inventario Apparecchiature & Arredi ({devices.length})
+          </button>
+        )}
       </div>
 
-      {/* VISTA 1: SATURAZIONE & ALERT */}
-      {subTab === 'overview' && (
+      {/* VISTA 1: SATURAZIONE & ALERT (VISIBILE A CEO E PRIMARI) */}
+      {effectiveTab === 'overview' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {alerts.length > 0 && (
             <div className="up-card" style={{ marginBottom: 0 }}>
               <h3 style={{ margin: '0 0 10px' }}>
-                Alert Asset & Suggerimenti di Efficientamento ({alerts.length})
+                Alert & Segnalazioni Operatività ({alerts.length})
               </h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {alerts.map((al) => {
@@ -572,11 +590,11 @@ export default function EfficiencyDashboard({
         </div>
       )}
 
-      {/* VISTA 2: MAPPA TERMICA STANZE */}
-      {subTab === 'heatmap' && <EfficiencyHeatmap heatmap={heatmap} />}
+      {/* VISTA 2: MAPPA TERMICA STANZE (VISIBILE A CEO E PRIMARI) */}
+      {effectiveTab === 'heatmap' && <EfficiencyHeatmap heatmap={heatmap} />}
 
-      {/* VISTA 3: MATRICE PRESTAZIONI x PRESIDI */}
-      {subTab === 'matrix' && (
+      {/* VISTA 3: MATRICE PRESTAZIONI x PRESIDI (SOLO CEO) */}
+      {isCEO && effectiveTab === 'matrix' && (
         <EfficiencyMatrix
           departmentId={departmentId}
           rooms={rooms}
@@ -584,18 +602,18 @@ export default function EfficiencyDashboard({
           devices={devices}
           roomDevices={roomDevices}
           matrix={matrix}
-          canEdit={canEdit}
+          canEdit={isCEO}
           onRefresh={loadEfficiencyData}
         />
       )}
 
-      {/* VISTA 4: INVENTARIO APPARECCHIATURE & ARREDI */}
-      {subTab === 'inventory' && (
+      {/* VISTA 4: INVENTARIO APPARECCHIATURE & ARREDI (SOLO CEO) */}
+      {isCEO && effectiveTab === 'inventory' && (
         <EfficiencyEquipmentInventory
           departmentId={departmentId}
           rooms={rooms}
           devices={devices}
-          canEdit={canEdit}
+          canEdit={isCEO}
           onRefresh={loadEfficiencyData}
         />
       )}
