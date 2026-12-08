@@ -16,6 +16,10 @@ export default function App() {
   const [profile, setProfile] = useState(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
 
+  // Stato Multi-Reparto
+  const [departments, setDepartments] = useState([]);
+  const [activeDepartmentId, setActiveDepartmentId] = useState(null);
+
   const [clinics, setClinics] = useState([]);
   const [todayCounts, setTodayCounts] = useState({});
   const [unscheduled, setUnscheduled] = useState([]);
@@ -43,6 +47,7 @@ export default function App() {
       if (newSession) loadProfile(newSession.user.id);
       else {
         setProfile(null);
+        setActiveDepartmentId(null);
         setLoadingAuth(false);
       }
     });
@@ -52,12 +57,16 @@ export default function App() {
 
   useEffect(() => {
     if (profile) {
-      loadClinics();
-      loadTodayCounts();
-      loadUnscheduled();
+      loadDepartments(profile);
       loadMyAlerts();
     }
   }, [profile]);
+
+  useEffect(() => {
+    if (profile && activeDepartmentId) {
+      refreshDepartmentData(activeDepartmentId);
+    }
+  }, [profile, activeDepartmentId]);
 
   async function loadProfile(userId) {
     setLoadingAuth(true);
@@ -70,20 +79,54 @@ export default function App() {
     setLoadingAuth(false);
   }
 
-  async function loadClinics() {
+  async function loadDepartments(currentProfile = profile) {
     const { data } = await supabase
-      .from('clinics')
+      .from('departments')
       .select('*')
-      .order('grid_position', { ascending: true });
-    setClinics(data || []);
+      .eq('active', true)
+      .order('name', { ascending: true });
+
+    const list = data || [];
+    setDepartments(list);
+
+    if (!activeDepartmentId) {
+      if (currentProfile?.department_id) {
+        setActiveDepartmentId(currentProfile.department_id);
+      } else if (list.length > 0) {
+        setActiveDepartmentId(list[0].id);
+      }
+    }
   }
 
-  async function loadTodayCounts() {
+  async function refreshDepartmentData(deptId = activeDepartmentId) {
+    if (!deptId) return;
+    const { data: clinicsData } = await supabase
+      .from('clinics')
+      .select('*')
+      .eq('department_id', deptId)
+      .order('grid_position', { ascending: true });
+
+    const deptClinics = clinicsData || [];
+    setClinics(deptClinics);
+
+    const clinicIds = deptClinics.map((c) => c.id);
+    await Promise.all([
+      loadTodayCounts(clinicIds),
+      loadUnscheduled(clinicIds),
+    ]);
+  }
+
+  async function loadTodayCounts(clinicIds = clinics.map((c) => c.id)) {
+    if (!clinicIds || clinicIds.length === 0) {
+      setTodayCounts({});
+      return;
+    }
     const today = formatDateISO(new Date());
     const { data } = await supabase
       .from('appointments')
       .select('clinic_id')
-      .eq('appointment_date', today);
+      .eq('appointment_date', today)
+      .in('clinic_id', clinicIds);
 
     const counts = {};
     (data || []).forEach((row) => {
@@ -92,11 +135,16 @@ export default function App() {
     setTodayCounts(counts);
   }
 
-  async function loadUnscheduled() {
+  async function loadUnscheduled(clinicIds = clinics.map((c) => c.id)) {
+    if (!clinicIds || clinicIds.length === 0) {
+      setUnscheduled([]);
+      return;
+    }
     const { data } = await supabase
       .from('appointments')
       .select('*, clinics(name, color)')
       .eq('scheduled', false)
+      .in('clinic_id', clinicIds)
       .order('appointment_date', { ascending: true })
       .order('appointment_time', { ascending: true });
     setUnscheduled(data || []);
@@ -136,7 +184,7 @@ export default function App() {
       );
 
       if (nextVal && appt.created_by) {
-        const clinicName = appt.clinics?.name || 'Ambulatorio';
+        const clinicName = appt.clinics?.name || 'Prestazione';
         await supabase.from('alerts').insert({
           sender_id: profile.id,
           recipient_id: appt.created_by,
@@ -187,7 +235,17 @@ export default function App() {
     return <Login />;
   }
 
-  const isAdmin = profile.role === 'CEO' || profile.role === 'Medico Master';
+  const isCEO = profile.role === 'CEO';
+  const isAdmin = isCEO || profile.role === 'Medico Master';
+  const activeDept = departments.find((d) => d.id === activeDepartmentId);
+
+  function handleSwitchDepartment(newDeptId) {
+    setActiveDepartmentId(newDeptId);
+    setSelectedClinic(null);
+    setSelectedClinicDate(null);
+    setBookingContext(null);
+    setQueuePending(null);
+  }
 
   function openTab(tab) {
     setActiveTab(tab);
@@ -196,8 +254,7 @@ export default function App() {
     setBookingContext(null);
     setQueuePending(null);
     if (tab === 'home') {
-      loadClinics();
-      loadTodayCounts();
+      refreshDepartmentData();
       loadMyAlerts();
     }
     if (tab === 'queue') {
@@ -215,11 +272,24 @@ export default function App() {
 
   return (
     <div className="up-shell">
-      {/* BARRA IN ALTO MOBILE: Logo a sinistra, Agenda + Esci in alto a destra */}
+      {/* BARRA IN ALTO MOBILE */}
       <header className="up-topbar">
         <div className="up-topbar-title">
           <UpointLogo size="small" />
-          <span className="up-badge-role">{profile.role}</span>
+          {isCEO && departments.length > 0 ? (
+            <select
+              className="up-select"
+              style={{ width: 'auto', padding: '4px 8px', fontSize: 12, borderRadius: 999 }}
+              value={activeDepartmentId || ''}
+              onChange={(e) => handleSwitchDepartment(e.target.value)}
+            >
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+          ) : (
+            <span className="up-badge-role">{activeDept?.name || profile.role}</span>
+          )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button
@@ -249,8 +319,7 @@ export default function App() {
             onCancel={() => setBookingContext(null)}
             onDone={() => {
               setBookingContext(null);
-              loadTodayCounts();
-              loadUnscheduled();
+              refreshDepartmentData();
             }}
           />
         ) : selectedClinic ? (
@@ -261,14 +330,13 @@ export default function App() {
             onBack={() => {
               setSelectedClinic(null);
               setSelectedClinicDate(null);
-              loadTodayCounts();
+              refreshDepartmentData();
               loadMyAlerts();
             }}
             onNewBookingInClinic={(c) => setBookingContext({ clinic: c, patient: null })}
             onBookFollowUp={(c, appt) => setBookingContext({ clinic: c, patient: appt })}
             onRefreshCounts={() => {
-              loadTodayCounts();
-              loadUnscheduled();
+              refreshDepartmentData();
               loadMyAlerts();
             }}
           />
@@ -336,7 +404,7 @@ export default function App() {
             <div className="up-card">
               <h3 style={{ margin: '0 0 4px' }}>Da schedulare ({unscheduled.length})</h3>
               <p className="up-muted">
-                Nuovi appuntamenti inseriti dai medici ancora da registrare.
+                Nuovi appuntamenti inseriti dai medici ancora da registrare in {activeDept?.name || 'reparto'}.
               </p>
             </div>
 
@@ -390,7 +458,7 @@ export default function App() {
                           ? 'Confermi di segnare questo paziente come Schedulato?'
                           : appt.missing_impegnativa
                           ? 'Segnare l’impegnativa come presente?'
-                          : `Confermi? Verrà inviato un alert al medico: "Devi fare impegnativa per ${appt.clinics?.name || 'Ambulatorio'} per il sig. ${appt.patient_last_name} ${appt.patient_first_name}".`}
+                          : `Confermi? Verrà inviato un alert al medico: "Devi fare impegnativa per ${appt.clinics?.name || 'Prestazione'} per il sig. ${appt.patient_last_name} ${appt.patient_first_name}".`}
                       </span>
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button
@@ -420,13 +488,23 @@ export default function App() {
           <AdminPanel
             clinics={clinics}
             profile={profile}
-            onRefreshClinics={loadClinics}
+            departments={departments}
+            activeDepartmentId={activeDepartmentId}
+            onSelectDepartment={handleSwitchDepartment}
+            onRefreshDepartments={() => loadDepartments(profile)}
+            onRefreshClinics={() => refreshDepartmentData()}
           />
         ) : (
           <div className="up-card">
             <h3 style={{ marginTop: 0 }}>Il tuo Profilo</h3>
             <p className="up-muted" style={{ marginBottom: 4 }}>
               <strong>Nome:</strong> {profile.full_name}
+            </p>
+            <p className="up-muted" style={{ marginBottom: 4 }}>
+              <strong>Reparto:</strong> {activeDept?.name || 'Non assegnato'}
+            </p>
+            <p className="up-muted" style={{ marginBottom: 4 }}>
+              <strong>Ruolo:</strong> {profile.role}
             </p>
             <p className="up-muted" style={{ marginBottom: 4 }}>
               <strong>Username:</strong> {profile.username}
@@ -459,17 +537,37 @@ export default function App() {
         )}
       </main>
 
+      {/* NAVIGAZIONE: barra in basso su smartphone, sidebar a sinistra su PC */}
       <nav className="up-bottom-nav">
         <div className="desktop-only sidebar-brand">
           <UpointLogo size="small" />
-          <div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <span className="up-badge-role">{profile.role}</span>
+            {!isCEO && activeDept && (
+              <span className="up-muted" style={{ fontSize: 12 }}>{activeDept.name}</span>
+            )}
           </div>
           <span className="sidebar-user">{profile.full_name || profile.username}</span>
+
+          {isCEO && departments.length > 0 && (
+            <label className="up-label" style={{ marginTop: 6 }}>
+              Reparto attivo
+              <select
+                className="up-select"
+                style={{ padding: '7px 10px', fontSize: 13 }}
+                value={activeDepartmentId || ''}
+                onChange={(e) => handleSwitchDepartment(e.target.value)}
+              >
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
 
         <button
-          className="desktop-only up-btn danger full"
+          className="desktop-only up-btn primary full"
           style={{ marginBottom: 10 }}
           onClick={() => setBookingContext({ clinic: null, patient: null })}
         >
