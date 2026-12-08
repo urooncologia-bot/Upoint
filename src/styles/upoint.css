@@ -66,9 +66,6 @@ body {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.55s ease,
-    max-width 0.65s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .up-piece-point {
@@ -104,6 +101,7 @@ body {
 /* Pezzi "Ap" (giallo) e "ment" (bianco) durante l'animazione */
 .up-piece-ap {
   display: inline-block;
+  overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   font-weight: 800;
   font-size: 46px;
@@ -117,6 +115,7 @@ body {
 
 .up-piece-ment {
   display: inline-block;
+  overflow: hidden;
   font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
   font-style: italic;
   font-weight: 600;
@@ -145,17 +144,17 @@ body {
   transform: scale(1) rotate(0deg);
 }
 
-/* Fase 2: Vortex (Uragano risucchia "Ap" e "ment", "point" resta fermo, nasce "U") */
+/* Fase 2: Vortex (Sparizione netta e veloce di "Ap" e "ment", poi nascita pulita di "U") */
 .up-wordmark.phase-vortex .up-piece-ap {
-  animation: upVortexSuckLeft 1.25s cubic-bezier(0.55, 0.06, 0.68, 0.19) forwards;
+  animation: upVortexSuckLeft 0.54s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .up-wordmark.phase-vortex .up-piece-ment {
-  animation: upVortexSuckRight 1.25s cubic-bezier(0.55, 0.06, 0.68, 0.19) forwards;
+  animation: upVortexSuckRight 0.54s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .up-wordmark.phase-vortex .up-piece-u {
-  opacity: 1;
+  opacity: 0;
   max-width: 60px;
   animation: upVortexFormU 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -188,7 +187,7 @@ body {
 }
 
 .up-wordmark.phase-vortex .up-hurricane-layer {
-  animation: upHurricaneBurst 1.4s ease-in-out forwards;
+  animation: upHurricaneBurst 1.35s ease-in-out forwards;
 }
 
 .up-hurricane-svg {
@@ -198,7 +197,7 @@ body {
 }
 
 .up-wordmark.phase-vortex .up-hurricane-svg {
-  animation: upHurricaneSpin 1.4s linear infinite;
+  animation: upHurricaneSpin 1.35s linear infinite;
 }
 
 @keyframes upVortexSuckLeft {
@@ -208,15 +207,22 @@ body {
     transform: translate(0, 0) rotate(0deg) scale(1);
     filter: blur(0px);
   }
-  45% {
-    opacity: 0.9;
-    transform: translate(12px, -8px) rotate(-220deg) scale(0.72);
-    filter: blur(1px);
+  24% {
+    opacity: 0.35;
+    max-width: 62px;
+    transform: translate(10px, -6px) rotate(-180deg) scale(0.65);
+    filter: blur(2px);
+  }
+  48% {
+    opacity: 0;
+    max-width: 24px;
+    transform: translate(20px, 3px) rotate(-420deg) scale(0.15);
+    filter: blur(4px);
   }
   100% {
     opacity: 0;
     max-width: 0px;
-    transform: translate(24px, 4px) rotate(-620deg) scale(0);
+    transform: translate(24px, 4px) rotate(-540deg) scale(0);
     filter: blur(4px);
   }
 }
@@ -228,29 +234,37 @@ body {
     transform: translate(0, 0) rotate(0deg) scale(1);
     filter: blur(0px);
   }
-  45% {
-    opacity: 0.85;
-    transform: translate(-18px, -10px) rotate(160deg) scale(0.68);
-    filter: blur(1.5px);
+  24% {
+    opacity: 0.35;
+    max-width: 95px;
+    transform: translate(-14px, -7px) rotate(140deg) scale(0.62);
+    filter: blur(2px);
+  }
+  48% {
+    opacity: 0;
+    max-width: 35px;
+    transform: translate(-36px, 4px) rotate(360deg) scale(0.15);
+    filter: blur(4px);
   }
   100% {
     opacity: 0;
     max-width: 0px;
-    transform: translate(-55px, 6px) rotate(540deg) scale(0);
+    transform: translate(-48px, 6px) rotate(480deg) scale(0);
     filter: blur(4px);
   }
 }
 
 @keyframes upVortexFormU {
-  0% {
+  0%,
+  32% {
     opacity: 0;
-    transform: scale(0.15) rotate(-360deg);
+    transform: scale(0.15) rotate(-320deg);
     filter: blur(4px);
   }
-  55% {
-    opacity: 0.85;
-    transform: scale(1.12) rotate(-25deg);
-    filter: blur(0.5px);
+  68% {
+    opacity: 0.95;
+    transform: scale(1.08) rotate(-15deg);
+    filter: blur(0px);
   }
   100% {
     opacity: 1;
@@ -262,19 +276,19 @@ body {
 @keyframes upHurricaneBurst {
   0% {
     opacity: 0;
-    transform: scale(0.45);
+    transform: scale(0.55);
   }
-  25% {
+  18% {
     opacity: 1;
-    transform: scale(1.05);
+    transform: scale(1.06);
   }
-  80% {
+  75% {
     opacity: 0.9;
     transform: scale(1);
   }
   100% {
     opacity: 0;
-    transform: scale(0.55);
+    transform: scale(0.5);
   }
 }
 
