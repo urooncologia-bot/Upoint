@@ -17,13 +17,14 @@ const COLORS = [
   '#6366f1', '#4f46e5', '#475569', '#64748b', '#78716c', '#a16207',
 ];
 
-const ALL_ROLES = ['Admin', 'Medico Master', 'Medico', 'Infermiere Master', 'Infermiere'];
+// 'CEO' resta il valore tecnico nel DB per i permessi globali; a schermo viene mostrato come 'Admin'
+const ALL_ROLES = ['CEO', 'Medico Master', 'Medico', 'Infermiere Master', 'Infermiere'];
 const DOCTOR_ROLES = ['Medico', 'Medico Master'];
 const NURSE_ROLES = ['Infermiere', 'Infermiere Master'];
 const APP_URL = 'https://upoint-zeta.vercel.app/';
 
-const normalizeRole = (r) => (r === 'CEO' ? 'Admin' : r);
-const isAdminRole = (r) => r === 'Admin' || r === 'CEO';
+const isAdminRole = (r) => r === 'CEO' || r === 'Admin';
+const roleDisplayLabel = (r) => (isAdminRole(r) ? 'Admin' : r);
 
 const toMin = (t) => {
   if (!t) return 0;
@@ -82,16 +83,17 @@ export default function AdminPanel({
   onRefreshClinics,
 }) {
   const isAdmin = isAdminRole(profile?.role);
-  const isPrimario = Boolean(profile?.can_efficiency) && !isAdmin;
+  const isPrimario =
+    profile?.role === 'Medico Master' && Boolean(profile?.can_efficiency) && !isAdmin;
   const isMedicoMaster = profile?.role === 'Medico Master';
   const isInfermiereMaster = profile?.role === 'Infermiere Master';
   const isCoordinator =
-    Boolean(profile?.is_coordinator) && NURSE_ROLES.includes(profile?.role);
+    profile?.role === 'Infermiere Master' && Boolean(profile?.is_coordinator);
 
   const canManageStructure = isAdmin || isPrimario || isMedicoMaster;
 
   const creatableRoles = useMemo(() => {
-    if (isAdmin) return ['Medico', 'Medico Master', 'Infermiere', 'Infermiere Master', 'Admin'];
+    if (isAdmin) return ['Medico', 'Medico Master', 'Infermiere', 'Infermiere Master', 'CEO'];
     if (isPrimario) return ['Medico', 'Medico Master', 'Infermiere', 'Infermiere Master'];
     if (isCoordinator) return ['Infermiere', 'Infermiere Master'];
     if (isMedicoMaster) return ['Medico', 'Infermiere'];
@@ -266,26 +268,12 @@ export default function AdminPanel({
     );
     if (!ok) return;
 
-    const { data: deptClinics } = await supabase
-      .from('clinics')
-      .select('id')
-      .eq('department_id', dept.id);
-    const clinicIds = (deptClinics || []).map((c) => c.id);
+    const { error } = await supabase.rpc('admin_delete_department', {
+      target_dept_id: dept.id,
+    });
 
-    if (clinicIds.length > 0) {
-      await supabase.from('clinic_closures').delete().in('clinic_id', clinicIds);
-      await supabase.from('clinic_departments').delete().in('clinic_id', clinicIds);
-    }
-
-    await supabase.from('clinic_departments').delete().eq('department_id', dept.id);
-    await supabase.from('profile_departments').delete().eq('department_id', dept.id);
-    await supabase.from('profiles').update({ department_id: null }).eq('department_id', dept.id);
-    await supabase.from('clinics').delete().eq('department_id', dept.id);
-    await supabase.from('rooms').delete().eq('department_id', dept.id);
-
-    const { error } = await supabase.from('departments').delete().eq('id', dept.id);
     if (error) {
-      setDeptErr(error.message || 'Impossibile eliminare il reparto (verifica eventuali appuntamenti storici collegati).');
+      setDeptErr(error.message || 'Impossibile eliminare il reparto.');
       return;
     }
 
@@ -456,15 +444,12 @@ export default function AdminPanel({
     );
     if (!ok) return;
 
-    await supabase.from('clinic_closures').delete().eq('clinic_id', c.id);
-    await supabase.from('clinic_departments').delete().eq('clinic_id', c.id);
-    const { error } = await supabase.from('clinics').delete().eq('id', c.id);
+    const { error } = await supabase.rpc('admin_delete_clinic', {
+      target_clinic_id: c.id,
+    });
 
     if (error) {
-      setSaveErr(
-        error.message ||
-          'Impossibile eliminare l’ambulatorio (se ha già appuntamenti storici, puoi disattivarlo togliendo la spunta "Ambulatorio attivo").'
-      );
+      setSaveErr(error.message || 'Impossibile eliminare l’ambulatorio.');
       return;
     }
 
@@ -511,8 +496,10 @@ export default function AdminPanel({
 
     const allProfs = (profs || []).map((u) => ({
       ...u,
-      role: normalizeRole(u.role),
+      can_efficiency: u.role === 'Medico Master' ? Boolean(u.can_efficiency) : false,
+      is_coordinator: u.role === 'Infermiere Master' ? Boolean(u.is_coordinator) : false,
     }));
+
     const map = {};
     (acc || []).forEach((r) => {
       map[r.profile_id] = [...(map[r.profile_id] || []), r.department_id];
@@ -600,19 +587,8 @@ export default function AdminPanel({
       });
 
       if (rpcError) {
-        await supabase.from('profile_departments').delete().eq('profile_id', targetUser.id);
-        const { error: profErr } = await supabase
-          .from('profiles')
-          .delete()
-          .eq('id', targetUser.id);
-
-        if (profErr) {
-          setUserEditErr(
-            profErr.message ||
-              'Impossibile eliminare l’utente: esegui prima la funzione SQL admin_delete_user su Supabase.'
-          );
-          return;
-        }
+        setUserEditErr(rpcError.message || 'Impossibile eliminare l’utente.');
+        return;
       }
 
       setUsers((prev) => prev.filter((item) => item.id !== targetUser.id));
@@ -721,7 +697,7 @@ export default function AdminPanel({
       setNewUserPassword('');
       setNewUserRole(creatableRoles[0] || 'Infermiere');
       setUserCreateMsg(
-        `Profilo "${cleanFullName}" (${newUserRole}) creato e attivato. Può accedere con email "${cleanEmail}" (o username "${cleanUsername}") e la password impostata.`
+        `Profilo "${cleanFullName}" (${roleDisplayLabel(newUserRole)}) creato e attivato. Può accedere con email "${cleanEmail}" (o username "${cleanUsername}") e la password impostata.`
       );
       await loadUsersAndStats();
     } catch (err) {
@@ -749,36 +725,74 @@ export default function AdminPanel({
     return null;
   }
 
+  function findOtherPrimarioInDept(deptId, excludeUserId) {
+    if (!deptId) return null;
+    return users.find((candidate) => {
+      if (candidate.id === excludeUserId) return false;
+      const eff = { ...candidate, ...(userDrafts[candidate.id] || {}) };
+      return eff.department_id === deptId && eff.role === 'Medico Master' && Boolean(eff.can_efficiency);
+    }) || null;
+  }
+
   function stageUserUpdate(targetUser, updates) {
     setUserEditMsg('');
     setUserEditErr('');
     const currentMerged = { ...targetUser, ...(userDrafts[targetUser.id] || {}) };
     const cleanUpdates = { ...updates };
 
+    // Solo Admin può assegnare il Flag Primario
     if ('can_efficiency' in cleanUpdates && !isAdmin) {
       delete cleanUpdates.can_efficiency;
     }
 
-    if ('is_coordinator' in cleanUpdates) {
-      const nextRole = cleanUpdates.role || currentMerged.role;
-      if ((!isAdmin && !isPrimario) || !NURSE_ROLES.includes(nextRole)) {
-        cleanUpdates.is_coordinator = false;
-      }
+    // Regola 1: Flag Primario consentito SOLO se il ruolo è 'Medico Master'
+    const effectiveNextRole = cleanUpdates.role || currentMerged.role;
+    if (effectiveNextRole !== 'Medico Master') {
+      cleanUpdates.can_efficiency = false;
     }
 
-    if ('role' in cleanUpdates && !NURSE_ROLES.includes(cleanUpdates.role)) {
+    // Regola 2: Flag Coordinatore consentito SOLO se il ruolo è 'Infermiere Master'
+    if (effectiveNextRole !== 'Infermiere Master') {
       cleanUpdates.is_coordinator = false;
+    } else if ('is_coordinator' in cleanUpdates && !isAdmin && !isPrimario) {
+      delete cleanUpdates.is_coordinator;
     }
 
     if (Object.keys(cleanUpdates).length === 0) return;
 
-    setUserDrafts((prev) => ({
-      ...prev,
-      [targetUser.id]: {
-        ...(prev[targetUser.id] || {}),
-        ...cleanUpdates,
-      },
-    }));
+    // Regola 3: Un solo Primario per reparto -> se attivato su questo Medico Master,
+    // toglie automaticamente la bozza Primario ad altri nel medesimo reparto
+    const targetDeptId =
+      'department_id' in cleanUpdates ? cleanUpdates.department_id : currentMerged.department_id;
+    const willBePrimario =
+      'can_efficiency' in cleanUpdates
+        ? Boolean(cleanUpdates.can_efficiency)
+        : Boolean(currentMerged.can_efficiency);
+
+    setUserDrafts((prev) => {
+      const next = {
+        ...prev,
+        [targetUser.id]: {
+          ...(prev[targetUser.id] || {}),
+          ...cleanUpdates,
+        },
+      };
+
+      if (willBePrimario && targetDeptId) {
+        users.forEach((other) => {
+          if (other.id === targetUser.id) return;
+          const otherEff = { ...other, ...(next[other.id] || {}) };
+          if (otherEff.department_id === targetDeptId && otherEff.can_efficiency) {
+            next[other.id] = {
+              ...(next[other.id] || {}),
+              can_efficiency: false,
+            };
+          }
+        });
+      }
+
+      return next;
+    });
   }
 
   function stageUserExtraDept(uid, deptId) {
@@ -821,10 +835,32 @@ export default function AdminPanel({
     setUserEditErr('');
 
     try {
-      if (draftFields && Object.keys(draftFields).length > 0) {
+      const merged = { ...targetUser, ...(draftFields || {}) };
+      const sanitizedFields = draftFields ? { ...draftFields } : null;
+
+      if (sanitizedFields) {
+        if (merged.role !== 'Medico Master') sanitizedFields.can_efficiency = false;
+        if (merged.role !== 'Infermiere Master') sanitizedFields.is_coordinator = false;
+
+        // Se questo utente diventa il Primario del reparto, rimuovi prima il flag dal precedente Primario dello stesso reparto
+        if (sanitizedFields.can_efficiency === true && merged.department_id) {
+          const prevPrimario = users.find(
+            (other) =>
+              other.id !== uid &&
+              other.department_id === merged.department_id &&
+              other.can_efficiency
+          );
+          if (prevPrimario) {
+            await supabase
+              .from('profiles')
+              .update({ can_efficiency: false })
+              .eq('id', prevPrimario.id);
+          }
+        }
+
         const { error } = await supabase
           .from('profiles')
-          .update(draftFields)
+          .update(sanitizedFields)
           .eq('id', uid);
 
         if (error) {
@@ -834,7 +870,17 @@ export default function AdminPanel({
         }
 
         setUsers((prev) =>
-          prev.map((u) => (u.id === uid ? { ...u, ...draftFields } : u))
+          prev.map((u) => {
+            if (u.id === uid) return { ...u, ...sanitizedFields };
+            if (
+              sanitizedFields.can_efficiency === true &&
+              merged.department_id &&
+              u.department_id === merged.department_id
+            ) {
+              return { ...u, can_efficiency: false };
+            }
+            return u;
+          })
         );
       }
 
@@ -1597,7 +1643,7 @@ export default function AdminPanel({
                     >
                       {creatableRoles.map((r) => (
                         <option key={r} value={r}>
-                          {r}
+                          {roleDisplayLabel(r)}
                         </option>
                       ))}
                     </select>
@@ -1655,16 +1701,21 @@ export default function AdminPanel({
                 Boolean(userExtraDrafts[u.id]);
 
               const otherFlag = flaggableDepts.filter((d) => d.id !== effectiveUser.department_id);
-              const isTargetPrimario = Boolean(effectiveUser.can_efficiency);
+              const isMedicoMasterTarget = effectiveUser.role === 'Medico Master';
+              const isInfermiereMasterTarget = effectiveUser.role === 'Infermiere Master';
+              const isTargetPrimario =
+                isMedicoMasterTarget && Boolean(effectiveUser.can_efficiency);
               const isTargetCoordinator =
-                Boolean(effectiveUser.is_coordinator) && NURSE_ROLES.includes(effectiveUser.role);
+                isInfermiereMasterTarget && Boolean(effectiveUser.is_coordinator);
+
+              const otherPrimarioInDept = isMedicoMasterTarget
+                ? findOtherPrimarioInDept(effectiveUser.department_id, u.id)
+                : null;
+
               const editableRoles = getEditableRolesForTarget(effectiveUser);
-              const canToggleCoordinator =
-                (isAdmin || isPrimario) && NURSE_ROLES.includes(effectiveUser.role);
-              const canEditProfileData =
-                isAdmin ||
-                isPrimario ||
-                u.id === profile.id;
+              const canTogglePrimario = isAdmin && isMedicoMasterTarget;
+              const canToggleCoordinator = (isAdmin || isPrimario) && isInfermiereMasterTarget;
+              const canEditProfileData = isAdmin || isPrimario || u.id === profile.id;
               const isEditingThis = editingUserId === u.id;
               const isConfirmingDelete = confirmDeleteUserId === u.id;
 
@@ -1733,7 +1784,7 @@ export default function AdminPanel({
                         </span>
                       )}
                       <div className="up-muted" style={{ fontSize: 12 }}>
-                        {effectiveUser.username} • {normalizeRole(effectiveUser.role)}
+                        {effectiveUser.username} • {roleDisplayLabel(effectiveUser.role)}
                         {effectiveUser.email ? ` • ${effectiveUser.email}` : ''}
                       </div>
                     </div>
@@ -1879,33 +1930,44 @@ export default function AdminPanel({
                     </form>
                   )}
 
-                  {isAdmin && !isAdminRole(effectiveUser.role) && (
-                    <label
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        fontSize: 13,
-                        fontWeight: 600,
-                        padding: '8px 10px',
-                        borderRadius: 10,
-                        background: isTargetPrimario ? 'rgba(250, 204, 21, 0.1)' : '#18181d',
-                        border: isTargetPrimario
-                          ? '1px solid rgba(250, 204, 21, 0.4)'
-                          : '1px solid #27272a',
-                        color: isTargetPrimario ? '#fde047' : '#d4d4d8',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isTargetPrimario}
-                        onChange={(e) => stageUserUpdate(u, { can_efficiency: e.target.checked })}
-                      />
-                      Flag Primario (solo Admin): abilita Efficientamento &amp; Promozioni Master
-                    </label>
+                  {/* Flag Primario: visibile SOLO per Medico Master e massimo 1 per reparto */}
+                  {canTogglePrimario && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          fontSize: 13,
+                          fontWeight: 600,
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          background: isTargetPrimario ? 'rgba(250, 204, 21, 0.1)' : '#18181d',
+                          border: isTargetPrimario
+                            ? '1px solid rgba(250, 204, 21, 0.4)'
+                            : '1px solid #27272a',
+                          color: isTargetPrimario ? '#fde047' : '#d4d4d8',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isTargetPrimario}
+                          onChange={(e) => stageUserUpdate(u, { can_efficiency: e.target.checked })}
+                        />
+                        Flag Primario (solo Medico Master, 1 per reparto): abilita Efficientamento &amp; Promozioni
+                      </label>
+                      {!isTargetPrimario && otherPrimarioInDept && (
+                        <span className="up-muted" style={{ fontSize: 11, paddingLeft: 4 }}>
+                          Primario attuale di questo reparto:{' '}
+                          <strong>{otherPrimarioInDept.full_name || otherPrimarioInDept.username}</strong>{' '}
+                          (se selezioni qui, il flag verrà trasferito automaticamente).
+                        </span>
+                      )}
+                    </div>
                   )}
 
+                  {/* Flag Coordinatore: visibile SOLO per Infermiere Master */}
                   {canToggleCoordinator && (
                     <label
                       style={{
@@ -1929,7 +1991,7 @@ export default function AdminPanel({
                         checked={isTargetCoordinator}
                         onChange={(e) => stageUserUpdate(u, { is_coordinator: e.target.checked })}
                       />
-                      Flag Coordinatore: abilita inserimento infermieri e autenticazione Infermieri Master
+                      Flag Coordinatore (solo Infermiere Master): abilita inserimento infermieri e autenticazione Infermieri Master
                     </label>
                   )}
 
@@ -1951,12 +2013,12 @@ export default function AdminPanel({
                       </select>
                       <select
                         className="up-select"
-                        value={normalizeRole(effectiveUser.role) || 'Medico'}
+                        value={effectiveUser.role || 'Medico'}
                         onChange={(e) => stageUserUpdate(u, { role: e.target.value })}
                       >
                         {ALL_ROLES.map((r) => (
                           <option key={r} value={r}>
-                            {r}
+                            {roleDisplayLabel(r)}
                           </option>
                         ))}
                       </select>
@@ -1974,7 +2036,7 @@ export default function AdminPanel({
                       >
                         {editableRoles.map((r) => (
                           <option key={r} value={r}>
-                            {r}
+                            {roleDisplayLabel(r)}
                           </option>
                         ))}
                       </select>
