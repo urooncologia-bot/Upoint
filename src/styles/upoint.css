@@ -1,8 +1,9 @@
 :root {
   --bg-obsidian: #09090b;
   --bg-surface: #121216;
-  --bg-elevated: #18181d;
+  --bg-elevated: #18181e;
   --border-subtle: #27272a;
+  --border-strong: #3f3f46;
   --text-primary: #f4f4f5;
   --text-muted: #a1a1aa;
   --ivory-card: #f5f5f7;
@@ -26,24 +27,216 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* LOGIN */
+/* LOGO UPOINT */
+.up-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  user-select: none;
+}
+
+.up-logo-mark,
+.up-logo-badge,
+.up-logo-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.35);
+}
+
+.up-logo.small .up-logo-mark,
+.up-logo.small .up-logo-badge,
+.up-logo.small .up-logo-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  font-size: 15px;
+}
+
+.up-logo.large .up-logo-mark,
+.up-logo.large .up-logo-badge,
+.up-logo.large .up-logo-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  font-size: 24px;
+}
+
+.up-logo svg {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.up-logo-text,
+.up-logo-title {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  line-height: 1.1;
+}
+
+.up-logo.small .up-logo-text,
+.up-logo.small .up-logo-title {
+  font-size: 18px;
+}
+
+.up-logo-sub,
+.up-logo-subtitle {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+/* SCHERMATA LOGIN & RIQUADRO PWA / QR */
 .login-page {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 24px 16px;
-  background: var(--bg-obsidian);
+  gap: 16px;
+  padding: 28px 16px 40px;
+  background: radial-gradient(circle at 50% 0%, #191922 0%, #09090b 62%);
 }
 
 .login-card {
   width: 100%;
-  max-width: 400px;
+  max-width: 420px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 20px;
   padding: 28px 24px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+.login-card h1,
+.login-card h2,
+.login-card h3 {
+  margin: 0;
+}
+
+/* Riquadro QR Code / Mobile App PWA sotto il box Login */
+.login-page > div:not(.login-card),
+.login-qr-card,
+.pwa-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+  padding: 22px 24px;
+  text-align: center;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+.login-page > div:not(.login-card) h2,
+.login-page > div:not(.login-card) h3,
+.login-qr-card h3,
+.pwa-card h3 {
+  margin: 8px 0 6px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.login-page > div:not(.login-card) p,
+.login-qr-card p,
+.pwa-card p {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.login-page > div:not(.login-card) img,
+.login-qr-card img,
+.pwa-card img {
+  width: 168px;
+  height: 168px;
+  max-width: 100%;
+  background: #ffffff;
+  padding: 10px;
+  border-radius: 14px;
+  display: inline-block;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.pwa-badge,
+.login-pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(220, 38, 38, 0.14);
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  color: #fca5a5;
+}
+
+/* Pulsanti secondari / link testuali (es. Password dimenticata?, Mostra) */
+.link-btn,
+.up-link,
+.text-btn,
+.login-card button[type='button']:not(.up-btn):not(.pwd-toggle) {
+  width: 100%;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.link-btn:hover,
+.up-link:hover,
+.text-btn:hover,
+.login-card button[type='button']:not(.up-btn):not(.pwd-toggle):hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.pwd-wrap,
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pwd-wrap .up-input,
+.password-wrap .up-input {
+  padding-right: 68px;
+}
+
+.pwd-toggle {
+  position: absolute;
+  right: 8px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.pwd-toggle:hover {
+  color: #ffffff;
 }
 
 /* SHELL & NAVIGAZIONE */
@@ -235,7 +428,8 @@ body {
 }
 
 .up-input,
-.up-select {
+.up-select,
+.up-textarea {
   width: 100%;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -244,10 +438,12 @@ body {
   color: var(--text-primary);
   font-size: 14px;
   outline: none;
+  font-family: inherit;
 }
 
 .up-input:focus,
-.up-select:focus {
+.up-select:focus,
+.up-textarea:focus {
   border-color: #71717a;
 }
 
@@ -486,6 +682,93 @@ body {
   background: #f4f4f5;
   color: #09090b;
   border-color: #f4f4f5;
+}
+
+/* CALENDARIO PRENOTAZIONI, URGENZE & SLOT */
+.urgency-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.urgency-btn {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.urgency-btn.active {
+  border-color: var(--accent-gold);
+  background: rgba(250, 204, 21, 0.1);
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cal-day {
+  position: relative;
+  min-height: 52px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cal-day.disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.cal-day.selected {
+  border: 2px solid var(--accent-gold);
+}
+
+.cal-dot {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cal-dot.green {
+  background: #22c55e;
+  color: #052e16;
+}
+
+.cal-dot.yellow {
+  background: #eab308;
+  color: #1c1917;
+}
+
+.cal-dot.red {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.cal-dot.full {
+  background: #e4e4e7;
+  color: #09090b;
 }
 
 /* ALERT & SLOT */
