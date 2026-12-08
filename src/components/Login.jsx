@@ -112,7 +112,7 @@ export default function Login() {
               <input
                 type="text"
                 className="login-input"
-                placeholder="es. gbadano"
+                placeholder="User/e-mail"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 autoComplete="username"
