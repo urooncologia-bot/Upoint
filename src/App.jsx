@@ -366,9 +366,17 @@ export default function App() {
   const isCEO = profile.role === 'CEO';
   const isPrimario = Boolean(profile.can_efficiency);
   const isNurseMaster = profile.role === 'Infermiere Master';
+  const isCoordinator =
+    Boolean(profile.is_coordinator) &&
+    ['Infermiere', 'Infermiere Master'].includes(profile.role);
   const isDoctorRole = ['CEO', 'Medico Master', 'Medico'].includes(profile.role);
 
-  const canManageClinics = isCEO || profile.role === 'Medico Master';
+  const canManageClinics =
+    isCEO ||
+    isPrimario ||
+    profile.role === 'Medico Master' ||
+    isNurseMaster ||
+    isCoordinator;
   const canAccessEfficiency = isCEO || isPrimario;
   const canSeeCupBadge = isNurseMaster || (isCEO && ceoShowCupBadge);
   const canSeeReception = isNurseMaster || isCEO;
@@ -562,7 +570,7 @@ export default function App() {
           )}
         </div>
 
-        {/* DESTRA: + Prenota, Agenda, Icone Tablet/PC e Profilo */}
+        {/* DESTRA: + Prenota, Agenda (con icona gialla sempre visibile), Icone Tablet/PC e Profilo */}
         <div className="up-topbar-right">
           <button
             type="button"
@@ -578,12 +586,34 @@ export default function App() {
           <button
             type="button"
             className={`up-btn ${
-              activeTab === 'agenda' && !selectedRoom && !bookingContext ? 'primary' : 'outline'
+              activeTab === 'agenda' && !selectedRoom && !bookingContext ? 'gold' : 'outline'
             }`}
-            style={{ padding: '7px 10px', fontSize: 13 }}
+            style={{
+              padding: '6px 11px',
+              fontSize: 13,
+              borderColor: 'rgba(250, 204, 21, 0.55)',
+            }}
             onClick={() => openTab('agenda')}
+            title="Agenda Completa"
           >
-            Agenda
+            <span className="up-agenda-icon-badge">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#facc15"
+                strokeWidth="2.3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+              </svg>
+            </span>
+            <span>Agenda</span>
           </button>
 
           {/* Efficientamento (Grafico con freccia in alto) — SOLO Tablet e PC */}
@@ -615,7 +645,7 @@ export default function App() {
                 activeTab === 'admin' && !selectedRoom && !bookingContext ? 'active' : ''
               }`}
               onClick={() => openTab('admin')}
-              title="Gestione Reparto"
+              title="Gestione Reparto & Personale"
               aria-label="Gestione Reparto"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -863,6 +893,7 @@ export default function App() {
             <p className="up-muted" style={{ marginBottom: 4 }}>
               <strong>Ruolo:</strong> {profile.role}{' '}
               {isPrimario && !isCEO ? '• Flag Primario attivo' : ''}
+              {isCoordinator ? '• Coordinatore Infermieristico' : ''}
             </p>
             <p className="up-muted" style={{ marginBottom: 4 }}>
               <strong>Username:</strong> {profile.username}
