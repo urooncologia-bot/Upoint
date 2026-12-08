@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../services/supabaseClient';
 import { timeToMinutes } from '../../engine/efficiencyEngine';
 
@@ -9,7 +9,11 @@ const DAYS = [
   { id: 4, label: 'Gio' },
   { id: 5, label: 'Ven' },
   { id: 6, label: 'Sab' },
+  { id: 7, label: 'Dom' },
 ];
+
+const fmtDays = (ids = []) =>
+  DAYS.filter((d) => ids.includes(d.id)).map((d) => d.label).join(', ');
 
 export default function EfficiencyWhatIf({
   clinics = [],
@@ -22,12 +26,13 @@ export default function EfficiencyWhatIf({
   onApplied,
   canEdit = false,
 }) {
-  // Il simulatore What-If è riservato esclusivamente al Medico Master
-  if (!canEdit) return null;
-
-  const activeClinics = clinics
-    .filter((c) => c.active)
-    .sort((a, b) => (a.grid_position || 999) - (b.grid_position || 999));
+  const activeClinics = useMemo(
+    () =>
+      clinics
+        .filter((c) => c.active)
+        .sort((a, b) => (a.grid_position || 999) - (b.grid_position || 999)),
+    [clinics]
+  );
 
   const [isOpen, setIsOpen] = useState(false);
   const [selectedClinicId, setSelectedClinicId] = useState('');
@@ -35,14 +40,168 @@ export default function EfficiencyWhatIf({
   const [simDays, setSimDays] = useState([]);
   const [simStart, setSimStart] = useState('08:00');
   const [simEnd, setSimEnd] = useState('13:00');
+  const [dbRoomOccupants, setDbRoomOccupants] = useState([]);
   const [applying, setApplying] = useState(false);
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useState({ type: '', text: '' });
 
   useEffect(() => {
     if (!selectedClinicId && activeClinics.length > 0) {
       loadClinicIntoForm(activeClinics[0].id);
     }
-  }, [activeClinics.length]);
+  }, [activeClinics]);
+
+  useEffect(() => {
+    if (!simRoomId) {
+      setDbRoomOccupants([]);
+      return;
+    }
+    supabase
+      .from('clinics')
+      .select('id, name, open_days, start_time, end_time, active, room_id')
+      .eq('room_id', simRoomId)
+      .eq('active', true)
+      .then(({ data }) => setDbRoomOccupants(data || []));
+  }, [simRoomId, clinics]);
+
+  // Mappa dotazione stanze e matrice presidi
+  const roomDevMap = useMemo(() => {
+    const map = {};
+    roomDevices.forEach((rd) => {
+      if (!map[rd.room_id]) map[rd.room_id] = new Set();
+      map[rd.room_id].add(rd.device_id);
+    });
+    return map;
+  }, [roomDevices]);
+
+  const reqMap = useMemo(() => {
+    const map = {};
+    matrix.forEach((m) => {
+      map[`${m.clinic_id}_${m.device_id}`] = m.requirement;
+    });
+    return map;
+  }, [matrix]);
+
+  const activeDevices = useMemo(
+    () => devices.filter((d) => d.active !== false),
+    [devices]
+  );
+
+  // Occupanti effettivi della stanza selezionata (combinando DB + eventuali altre simulazioni attive)
+  const effectiveOccupantsInTargetRoom = useMemo(() => {
+    if (!simRoomId) return [];
+
+    const byId = new Map();
+    dbRoomOccupants.forEach((c) => {
+      if (c.id !== selectedClinicId) {
+        const ov = simulatedOverrides[c.id];
+        const finalRoomId = ov ? ov.room_id : c.room_id;
+        if (finalRoomId === simRoomId) {
+          byId.set(c.id, ov ? { ...c, ...ov } : c);
+        }
+      }
+    });
+
+    activeClinics.forEach((c) => {
+      if (c.id === selectedClinicId) return;
+      const ov = simulatedOverrides[c.id];
+      const finalRoom = ov ? { ...c, ...ov } : c;
+      if (finalRoom.room_id === simRoomId) {
+        byId.set(c.id, finalRoom);
+      } else {
+        byId.delete(c.id);
+      }
+    });
+
+    return Array.from(byId.values());
+  }, [simRoomId, dbRoomOccupants, activeClinics, simulatedOverrides, selectedClinicId]);
+
+  // Controllo live anti-sovrapposizione e compatibilità presidi nel form
+  const liveFormConflict = useMemo(() => {
+    if (timeToMinutes(simEnd) <= timeToMinutes(simStart)) {
+      return 'L’orario di fine deve essere successivo a quello di inizio.';
+    }
+    if (simDays.length === 0) {
+      return 'Seleziona almeno un giorno di apertura.';
+    }
+    if (!simRoomId) return null;
+
+    const s = timeToMinutes(simStart);
+    const e = timeToMinutes(simEnd);
+
+    for (const o of effectiveOccupantsInTargetRoom) {
+      const shared = (o.open_days || []).filter((d) => simDays.includes(d));
+      if (shared.length > 0 && s < timeToMinutes(o.end_time) && timeToMinutes(o.start_time) < e) {
+        return `Sovrapposizione rilevata: "${o.name}" occupa già questa stanza il ${fmtDays(shared)} dalle ${String(o.start_time).slice(0, 5)} alle ${String(o.end_time).slice(0, 5)}.`;
+      }
+    }
+    return null;
+  }, [simRoomId, simDays, simStart, simEnd, effectiveOccupantsInTargetRoom]);
+
+  const liveDeviceAlert = useMemo(() => {
+    if (!simRoomId || !selectedClinicId) return null;
+    const presentDevs = roomDevMap[simRoomId] || new Set();
+    const missingIndisp = activeDevices.filter(
+      (dev) => reqMap[`${selectedClinicId}_${dev.id}`] === 'indispensabile' && !presentDevs.has(dev.id)
+    );
+    if (missingIndisp.length > 0) {
+      return `Attenzione: nella stanza selezionata manca il presidio INDISPENSABILE "${missingIndisp.map((d) => d.name).join(', ')}".`;
+    }
+    return null;
+  }, [simRoomId, selectedClinicId, roomDevMap, activeDevices, reqMap]);
+
+  // Verifica globale su tutte le modifiche simulate prima del salvataggio su DB
+  const { blockingIssues, warningIssues } = useMemo(() => {
+    const blocking = [];
+    const warnings = [];
+    const effectiveClinics = activeClinics.map((c) =>
+      simulatedOverrides[c.id] ? { ...c, ...simulatedOverrides[c.id] } : c
+    );
+
+    Object.keys(simulatedOverrides).forEach((cid) => {
+      const cObj = effectiveClinics.find((c) => c.id === cid);
+      if (!cObj || !cObj.room_id) return;
+
+      const targetRoom = rooms.find((r) => r.id === cObj.room_id);
+      const presentDevs = roomDevMap[cObj.room_id] || new Set();
+
+      activeDevices.forEach((dev) => {
+        const req = reqMap[`${cObj.id}_${dev.id}`] || 'inutile';
+        if (req === 'indispensabile' && !presentDevs.has(dev.id)) {
+          blocking.push(
+            `Incompatibilità: "${cObj.name}" richiede "${dev.name}" (Indispensabile), assente in ${targetRoom?.name || 'stanza selezionata'}.`
+          );
+        } else if (req === 'utile' && !presentDevs.has(dev.id)) {
+          warnings.push(
+            `Avviso: "${cObj.name}" ha "${dev.name}" come Utile, ma non è presente in ${targetRoom?.name || 'stanza selezionata'}.`
+          );
+        }
+      });
+
+      const cStart = timeToMinutes(cObj.start_time);
+      const cEnd = timeToMinutes(cObj.end_time);
+      effectiveClinics
+        .filter((other) => other.id !== cObj.id && other.room_id === cObj.room_id)
+        .forEach((other) => {
+          const sharedDays = (other.open_days || []).filter((d) =>
+            (cObj.open_days || []).includes(d)
+          );
+          if (sharedDays.length > 0) {
+            const oStart = timeToMinutes(other.start_time);
+            const oEnd = timeToMinutes(other.end_time);
+            if (cStart < oEnd && oStart < cEnd) {
+              blocking.push(
+                `Sovrapposizione in ${targetRoom?.name || 'stanza'}: "${cObj.name}" collide con "${other.name}".`
+              );
+            }
+          }
+        });
+    });
+
+    return { blockingIssues: blocking, warningIssues: warnings };
+  }, [simulatedOverrides, activeClinics, rooms, roomDevMap, activeDevices, reqMap]);
+
+  // Il simulatore What-If è riservato esclusivamente al Medico Master
+  if (!canEdit) return null;
 
   function loadClinicIntoForm(clinicId) {
     setSelectedClinicId(clinicId);
@@ -59,7 +218,7 @@ export default function EfficiencyWhatIf({
   }
 
   function handleSelectClinic(clinicId) {
-    setFeedback('');
+    setFeedback({ type: '', text: '' });
     loadClinicIntoForm(clinicId);
   }
 
@@ -71,18 +230,8 @@ export default function EfficiencyWhatIf({
 
   function handleStageSimulation(e) {
     e.preventDefault();
-    setFeedback('');
-    if (!selectedClinicId) return;
-
-    if (timeToMinutes(simEnd) <= timeToMinutes(simStart)) {
-      setFeedback('L’orario di fine deve essere successivo a quello di inizio.');
-      return;
-    }
-
-    if (simDays.length === 0) {
-      setFeedback('Seleziona almeno un giorno di apertura.');
-      return;
-    }
+    setFeedback({ type: '', text: '' });
+    if (!selectedClinicId || liveFormConflict) return;
 
     const nextOverrides = {
       ...simulatedOverrides,
@@ -95,7 +244,10 @@ export default function EfficiencyWhatIf({
     };
 
     if (onChangeOverrides) onChangeOverrides(nextOverrides);
-    setFeedback('Anteprima aggiornata: osserva l’impatto su KPI, Mappa Termica e Alert qui sotto.');
+    setFeedback({
+      type: 'success',
+      text: 'Anteprima aggiornata: osserva l’impatto su KPI, Mappa Termica e Alert qui sotto.',
+    });
   }
 
   function handleRemoveSingleOverride(clinicId) {
@@ -114,7 +266,7 @@ export default function EfficiencyWhatIf({
   }
 
   function handleResetSimulation() {
-    setFeedback('');
+    setFeedback({ type: '', text: '' });
     if (onChangeOverrides) onChangeOverrides({});
     if (selectedClinicId) {
       const base = activeClinics.find((c) => c.id === selectedClinicId);
@@ -127,78 +279,15 @@ export default function EfficiencyWhatIf({
     }
   }
 
-  // Verifica vincoli tecnici (Indispensabile / Utile) e sovrapposizioni per tutte le modifiche simulate
-  const roomDevMap = {};
-  roomDevices.forEach((rd) => {
-    if (!roomDevMap[rd.room_id]) roomDevMap[rd.room_id] = new Set();
-    roomDevMap[rd.room_id].add(rd.device_id);
-  });
-
-  const reqMap = {};
-  matrix.forEach((m) => {
-    reqMap[`${m.clinic_id}_${m.device_id}`] = m.requirement;
-  });
-
-  const activeDevices = devices.filter((d) => d.active !== false);
-  const effectiveClinics = activeClinics.map((c) =>
-    simulatedOverrides[c.id] ? { ...c, ...simulatedOverrides[c.id] } : c
-  );
-
-  const blockingIssues = [];
-  const warningIssues = [];
-
-  Object.keys(simulatedOverrides).forEach((cid) => {
-    const cObj = effectiveClinics.find((c) => c.id === cid);
-    if (!cObj) return;
-
-    if (cObj.room_id) {
-      const targetRoom = rooms.find((r) => r.id === cObj.room_id);
-      const presentDevs = roomDevMap[cObj.room_id] || new Set();
-
-      activeDevices.forEach((dev) => {
-        const req = reqMap[`${cObj.id}_${dev.id}`] || 'inutile';
-        if (req === 'indispensabile' && !presentDevs.has(dev.id)) {
-          blockingIssues.push(
-            `Incompatibilità: "${cObj.name}" richiede "${dev.name}" (Indispensabile), assente in ${targetRoom?.name || 'stanza selezionata'}.`
-          );
-        } else if (req === 'utile' && !presentDevs.has(dev.id)) {
-          warningIssues.push(
-            `Avviso: "${cObj.name}" ha "${dev.name}" come Utile, ma non è presente in ${targetRoom?.name || 'stanza selezionata'}.`
-          );
-        }
-      });
-
-      // Controllo sovrapposizione oraria nella stessa stanza
-      const cStart = timeToMinutes(cObj.start_time);
-      const cEnd = timeToMinutes(cObj.end_time);
-      effectiveClinics
-        .filter((other) => other.id !== cObj.id && other.room_id === cObj.room_id)
-        .forEach((other) => {
-          const sharedDays = (other.open_days || []).filter((d) =>
-            (cObj.open_days || []).includes(d)
-          );
-          if (sharedDays.length > 0) {
-            const oStart = timeToMinutes(other.start_time);
-            const oEnd = timeToMinutes(other.end_time);
-            if (cStart < oEnd && oStart < cEnd) {
-              blockingIssues.push(
-                `Sovrapposizione in ${targetRoom?.name || 'stanza'}: "${cObj.name}" collide con "${other.name}".`
-              );
-            }
-          }
-        });
-    }
-  });
-
   async function handleApplyToDepartment() {
     const entries = Object.entries(simulatedOverrides);
     if (entries.length === 0 || blockingIssues.length > 0) return;
 
     setApplying(true);
-    setFeedback('');
+    setFeedback({ type: '', text: '' });
 
     for (const [clinicId, changes] of entries) {
-      await supabase
+      const { error } = await supabase
         .from('clinics')
         .update({
           room_id: changes.room_id,
@@ -207,11 +296,23 @@ export default function EfficiencyWhatIf({
           end_time: changes.end_time,
         })
         .eq('id', clinicId);
+
+      if (error) {
+        setApplying(false);
+        setFeedback({
+          type: 'error',
+          text: error.message || 'Errore durante l’applicazione delle modifiche.',
+        });
+        return;
+      }
     }
 
     setApplying(false);
     if (onChangeOverrides) onChangeOverrides({});
-    setFeedback('✓ Modifiche salvate e applicate definitivamente al reparto.');
+    setFeedback({
+      type: 'success',
+      text: '✓ Modifiche salvate e applicate definitivamente al reparto.',
+    });
     if (onApplied) await onApplied();
   }
 
@@ -303,6 +404,35 @@ export default function EfficiencyWhatIf({
               </label>
             </div>
 
+            {/* Stato occupazione live della stanza selezionata */}
+            {simRoomId && (
+              <div
+                style={{
+                  padding: '8px 12px',
+                  background: '#18181d',
+                  borderRadius: 10,
+                  border: '1px solid #27272a',
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ fontWeight: 700, color: '#e4e4e7', marginBottom: 4 }}>
+                  Occupazione di {roomNameMap[simRoomId] || 'questa stanza'}:
+                </div>
+                {effectiveOccupantsInTargetRoom.length === 0 ? (
+                  <span className="up-muted">
+                    Stanza completamente libera in tutti i giorni e orari.
+                  </span>
+                ) : (
+                  effectiveOccupantsInTargetRoom.map((o) => (
+                    <div key={o.id} className="up-muted">
+                      • <strong>{o.name}</strong>: {fmtDays(o.open_days)} (
+                      {String(o.start_time).slice(0, 5)}–{String(o.end_time).slice(0, 5)})
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
             <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 12, alignItems: 'end' }}>
               <div>
                 <span className="up-label" style={{ marginBottom: 6 }}>
@@ -343,8 +473,17 @@ export default function EfficiencyWhatIf({
               </label>
             </div>
 
+            {liveFormConflict && <div className="up-alert error">{liveFormConflict}</div>}
+            {!liveFormConflict && liveDeviceAlert && (
+              <div className="up-alert error">{liveDeviceAlert}</div>
+            )}
+
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button type="submit" className="up-btn outline">
+              <button
+                type="submit"
+                className="up-btn outline"
+                disabled={!!liveFormConflict}
+              >
                 Simula spostamento in anteprima
               </button>
             </div>
@@ -384,7 +523,7 @@ export default function EfficiencyWhatIf({
                       <span>
                         <strong>{orig?.name}</strong> →{' '}
                         {ov.room_id ? roomNameMap[ov.room_id] || 'Stanza' : 'Nessuna stanza'} •{' '}
-                        {ov.start_time}–{ov.end_time}
+                        {fmtDays(ov.open_days)} ({ov.start_time}–{ov.end_time})
                       </span>
                       <button
                         type="button"
@@ -442,9 +581,12 @@ export default function EfficiencyWhatIf({
             </div>
           )}
 
-          {feedback && (
-            <div className="up-alert success" style={{ marginTop: 10 }}>
-              {feedback}
+          {feedback.text && (
+            <div
+              className={`up-alert ${feedback.type === 'error' ? 'error' : 'success'}`}
+              style={{ marginTop: 10 }}
+            >
+              {feedback.text}
             </div>
           )}
         </div>
