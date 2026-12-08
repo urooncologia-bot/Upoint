@@ -155,6 +155,10 @@ export default function AdminPanel({
   const [userExtraDrafts, setUserExtraDrafts] = useState({});
   const [savingUserId, setSavingUserId] = useState(null);
 
+  // Conferma eliminazione utente
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState(null);
+  const [deletingUserId, setDeletingUserId] = useState(null);
+
   // Modifica dati anagrafici / account utente esistente
   const [editingUserId, setEditingUserId] = useState(null);
   const [editFullName, setEditFullName] = useState('');
@@ -584,6 +588,44 @@ export default function AdminPanel({
     setUserEditMsg(`Dati di "${payload.full_name || payload.username}" salvati e confermati.`);
   }
 
+  async function handleDeleteUserConfirmed(targetUser) {
+    if (!isAdmin || !targetUser?.id || targetUser.id === profile?.id) return;
+    setDeletingUserId(targetUser.id);
+    setUserEditMsg('');
+    setUserEditErr('');
+
+    try {
+      const { error: rpcError } = await supabase.rpc('admin_delete_user', {
+        target_user_id: targetUser.id,
+      });
+
+      if (rpcError) {
+        await supabase.from('profile_departments').delete().eq('profile_id', targetUser.id);
+        const { error: profErr } = await supabase
+          .from('profiles')
+          .delete()
+          .eq('id', targetUser.id);
+
+        if (profErr) {
+          setUserEditErr(
+            profErr.message ||
+              'Impossibile eliminare l’utente: esegui prima la funzione SQL admin_delete_user su Supabase.'
+          );
+          return;
+        }
+      }
+
+      setUsers((prev) => prev.filter((item) => item.id !== targetUser.id));
+      discardUserDraft(targetUser.id);
+      setConfirmDeleteUserId(null);
+      setUserEditMsg(
+        `Utente "${targetUser.full_name || targetUser.username}" eliminato definitivamente.`
+      );
+    } finally {
+      setDeletingUserId(null);
+    }
+  }
+
   async function handleCreateUser(e) {
     e.preventDefault();
     setUserCreateMsg('');
@@ -629,6 +671,7 @@ export default function AdminPanel({
             full_name: cleanFullName,
             username: cleanUsername,
             role: newUserRole,
+            department_id: targetDept,
           },
         },
       });
@@ -678,7 +721,7 @@ export default function AdminPanel({
       setNewUserPassword('');
       setNewUserRole(creatableRoles[0] || 'Infermiere');
       setUserCreateMsg(
-        `Profilo "${cleanFullName}" (${newUserRole}) creato e salvato. Se su Supabase è attiva la conferma email, l'operatore riceverà il link oppure puoi confermarlo da Authentication > Users.`
+        `Profilo "${cleanFullName}" (${newUserRole}) creato e attivato. Può accedere con email "${cleanEmail}" (o username "${cleanUsername}") e la password impostata.`
       );
       await loadUsersAndStats();
     } catch (err) {
@@ -967,7 +1010,12 @@ export default function AdminPanel({
                   <button
                     type="button"
                     className="up-btn outline"
-                    style={{ padding: '5px 10px', fontSize: 12, color: '#fca5a5', borderColor: 'rgba(248,113,113,0.4)' }}
+                    style={{
+                      padding: '5px 10px',
+                      fontSize: 12,
+                      color: '#fca5a5',
+                      borderColor: 'rgba(248,113,113,0.4)',
+                    }}
                     onClick={() => deleteDepartment(d)}
                   >
                     Elimina
@@ -1063,7 +1111,12 @@ export default function AdminPanel({
                   <button
                     type="button"
                     className="up-btn outline"
-                    style={{ padding: '5px 10px', fontSize: 12, color: '#fca5a5', borderColor: 'rgba(248,113,113,0.4)' }}
+                    style={{
+                      padding: '5px 10px',
+                      fontSize: 12,
+                      color: '#fca5a5',
+                      borderColor: 'rgba(248,113,113,0.4)',
+                    }}
                     onClick={() => deleteRoom(r)}
                   >
                     Elimina
@@ -1613,6 +1666,7 @@ export default function AdminPanel({
                 isPrimario ||
                 u.id === profile.id;
               const isEditingThis = editingUserId === u.id;
+              const isConfirmingDelete = confirmDeleteUserId === u.id;
 
               return (
                 <div
@@ -1621,8 +1675,14 @@ export default function AdminPanel({
                     padding: '12px',
                     marginBottom: 8,
                     borderRadius: 12,
-                    background: hasUnsavedChanges ? 'rgba(250, 204, 21, 0.05)' : 'transparent',
-                    border: hasUnsavedChanges
+                    background: isConfirmingDelete
+                      ? 'rgba(239, 68, 68, 0.08)'
+                      : hasUnsavedChanges
+                      ? 'rgba(250, 204, 21, 0.05)'
+                      : 'transparent',
+                    border: isConfirmingDelete
+                      ? '1px solid rgba(248, 113, 113, 0.55)'
+                      : hasUnsavedChanges
                       ? '1px solid rgba(250, 204, 21, 0.45)'
                       : '1px solid #27272a',
                     display: 'flex',
@@ -1678,7 +1738,7 @@ export default function AdminPanel({
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       {canEditProfileData && (
                         <button
                           type="button"
@@ -1689,6 +1749,23 @@ export default function AdminPanel({
                           }
                         >
                           {isEditingThis ? 'Chiudi' : 'Modifica dati'}
+                        </button>
+                      )}
+                      {isAdmin && u.id !== profile.id && (
+                        <button
+                          type="button"
+                          className="up-btn outline"
+                          style={{
+                            padding: '5px 10px',
+                            fontSize: 12,
+                            color: '#fca5a5',
+                            borderColor: 'rgba(248, 113, 113, 0.45)',
+                          }}
+                          onClick={() =>
+                            setConfirmDeleteUserId(isConfirmingDelete ? null : u.id)
+                          }
+                        >
+                          Elimina
                         </button>
                       )}
                       {isAdmin && (
@@ -1703,6 +1780,48 @@ export default function AdminPanel({
                       )}
                     </div>
                   </div>
+
+                  {isConfirmingDelete && isAdmin && (
+                    <div
+                      style={{
+                        padding: 10,
+                        borderRadius: 10,
+                        background: 'rgba(127, 29, 29, 0.35)',
+                        border: '1px solid rgba(248, 113, 113, 0.6)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ fontSize: 13, color: '#fecaca' }}>
+                        <strong>Confermi l’eliminazione definitiva</strong> dell’utente{' '}
+                        <strong>{u.full_name || u.username}</strong> ({u.email || u.username})?
+                        L’account verrà rimosso sia dall’app sia dall’autenticazione e non potrà più accedere.
+                      </div>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="up-btn danger"
+                          style={{ padding: '6px 12px', fontSize: 12 }}
+                          disabled={deletingUserId === u.id}
+                          onClick={() => handleDeleteUserConfirmed(u)}
+                        >
+                          {deletingUserId === u.id
+                            ? 'Eliminazione in corso...'
+                            : '✓ Sì, elimina definitivamente utente'}
+                        </button>
+                        <button
+                          type="button"
+                          className="up-btn outline"
+                          style={{ padding: '6px 12px', fontSize: 12 }}
+                          disabled={deletingUserId === u.id}
+                          onClick={() => setConfirmDeleteUserId(null)}
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {isEditingThis && (
                     <form
