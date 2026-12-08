@@ -14,6 +14,7 @@
   --accent-red-hover: #b91c1c;
   --accent-gold: #facc15;
   --accent-gold-hover: #eab308;
+  --accent-green: #22c55e;
 }
 
 * {
@@ -31,7 +32,7 @@ body {
 }
 
 /* =========================================================
-   LOGO UPOINT & ANIMAZIONE URAGANO (Appointment -> Upoint)
+   LOGO UPOINT & ANIMAZIONE URAGANO (Login / Loading)
    ========================================================= */
 .up-brand-logo {
   display: inline-flex;
@@ -570,7 +571,7 @@ body {
 }
 
 /* =========================================================
-   SHELL, TOPBAR & MENU A TENDINA SINISTRO (3 LINEE GIALLE)
+   PLANCIA SUPERIORE UNICA (ZERO BARRA LATERALE)
    ========================================================= */
 .up-shell {
   min-height: 100vh;
@@ -586,207 +587,240 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px;
-  background: rgba(9, 9, 11, 0.94);
-  backdrop-filter: blur(12px);
+  gap: 10px;
+  padding: 10px 16px;
+  background: rgba(9, 9, 11, 0.95);
+  backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.up-topbar-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
+.up-topbar-left,
+.up-topbar-center,
 .up-topbar-right {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-/* Pulsante a 3 linee gialle in alto a sinistra */
-.up-hamburger-btn {
+.up-topbar-center {
+  justify-content: center;
+}
+
+/* Tasto tattile meccanico "U" + wordmark point */
+.up-home-brand-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  user-select: none;
+}
+
+.up-tactile-u-btn {
   position: relative;
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background: #141418;
+  background: linear-gradient(180deg, #1d1d24 0%, #101014 100%);
   border: 1px solid rgba(250, 204, 21, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 3px 0 #050507,
+    0 6px 14px rgba(0, 0, 0, 0.65);
   display: inline-flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.09s ease, box-shadow 0.14s ease, border-color 0.2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.up-tactile-u-btn:hover {
+  border-color: #facc15;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 3px 0 #050507,
+    0 0 16px rgba(250, 204, 21, 0.28);
+}
+
+.up-tactile-u-btn:active,
+.up-tactile-u-btn.is-pressed {
+  transform: translateY(2px) scale(0.95);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.8),
+    0 1px 0 #050507;
+}
+
+/* Quando sei fuori dalla Home, la U emette un richiamo dorato discreto */
+.up-tactile-u-btn.is-away {
+  border-color: #facc15;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 3px 0 #050507,
+    0 0 18px rgba(250, 204, 21, 0.34);
+}
+
+.up-tactile-u-glyph {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-weight: 900;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  background: linear-gradient(180deg, #fef08a 0%, #facc15 55%, #ca8a04 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.up-brand-point-btn {
+  background: transparent;
+  border: none;
+  padding: 4px 2px;
+  cursor: pointer;
+  font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 600;
+  font-size: 21px;
+  line-height: 1;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+
+/* Spie operative vive al centro della plancia */
+.up-status-pill {
+  position: relative;
+  height: 36px;
+  min-width: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 0;
   cursor: pointer;
-  flex-shrink: 0;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  border: 1px solid var(--border-subtle);
+  background: #141418;
+  color: var(--text-primary);
+  transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
-.up-hamburger-btn:hover {
-  background: rgba(250, 204, 21, 0.1);
-  border-color: #facc15;
-}
-
-.up-hamburger-btn:active {
+.up-status-pill:active {
   transform: scale(0.96);
 }
 
-.up-hamburger-line {
-  width: 20px;
-  height: 2.5px;
-  border-radius: 999px;
-  background: #facc15;
-  display: block;
-  transition: transform 0.2s ease, opacity 0.2s ease;
+.up-status-pill.cup-pending {
+  background: rgba(250, 204, 21, 0.16);
+  border-color: rgba(250, 204, 21, 0.65);
+  color: #facc15;
 }
 
-.up-hamburger-btn.open .up-hamburger-line:nth-child(1) {
-  transform: translateY(7.5px) rotate(45deg);
+.up-status-pill.cup-clear {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.55);
+  color: #4ade80;
 }
 
-.up-hamburger-btn.open .up-hamburger-line:nth-child(2) {
-  opacity: 0;
+.up-status-pill.alert-red {
+  background: rgba(220, 38, 38, 0.22);
+  border-color: rgba(239, 68, 68, 0.8);
+  color: #fca5a5;
+  animation: upSoftPulseRed 2.2s infinite ease-in-out;
 }
 
-.up-hamburger-btn.open .up-hamburger-line:nth-child(3) {
-  transform: translateY(-7.5px) rotate(-45deg);
+.up-status-pill.alert-supervision {
+  background: rgba(250, 204, 21, 0.1);
+  border-color: rgba(250, 204, 21, 0.35);
+  color: #fde047;
 }
 
-.up-hamburger-dot {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #ef4444;
-  border: 2px solid #09090b;
+.up-status-pill.reception-btn.active,
+.up-status-pill.reception-btn:hover {
+  background: rgba(250, 204, 21, 0.15);
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #facc15;
 }
 
-/* Backdrop & Tendina laterale sinistra */
-.up-drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  background: rgba(0, 0, 0, 0.62);
-  backdrop-filter: blur(2px);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.22s ease;
-}
-
-.up-drawer-backdrop.open {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.up-left-drawer {
-  position: fixed;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  z-index: 60;
-  width: 285px;
-  max-width: 84vw;
-  background: #0f0f13;
-  border-right: 1px solid #27272e;
-  box-shadow: 18px 0 48px rgba(0, 0, 0, 0.75);
-  padding: 18px 16px 20px;
-  display: flex;
-  flex-direction: column;
-  transform: translateX(-100%);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.up-left-drawer.open {
-  transform: translateX(0);
-}
-
-.up-drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.up-drawer-close {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: #18181e;
-  border: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.up-drawer-close:hover {
-  color: #ffffff;
-  border-color: #52525b;
-}
-
-.up-drawer-userbox {
-  padding: 14px 0;
-  margin-bottom: 10px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.up-drawer-username {
-  font-size: 15px;
-  font-weight: 700;
-  color: #ffffff;
-}
-
-.up-drawer-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  overflow-y: auto;
-  flex: 1;
-  padding-right: 2px;
-}
-
-.drawer-item {
-  width: 100%;
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 14px;
-  font-weight: 600;
-  padding: 11px 12px;
+/* Pulsanti icona di sistema (Efficientamento, Gestione, Display, Profilo) */
+.up-icon-btn {
+  width: 38px;
+  height: 38px;
   border-radius: 11px;
-  text-align: left;
+  background: #141418;
+  border: 1px solid var(--border-subtle);
+  color: #e4e4e7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   cursor: pointer;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
-.drawer-item span:first-child {
-  width: 20px;
-  text-align: center;
-  font-size: 16px;
-}
-
-.drawer-item:hover {
+.up-icon-btn:hover {
+  background: #1f1f26;
+  border-color: #52525b;
   color: #ffffff;
-  background: rgba(255, 255, 255, 0.05);
 }
 
-.drawer-item.active {
+.up-icon-btn.active {
+  background: rgba(250, 204, 21, 0.14);
+  border-color: #facc15;
   color: #facc15;
-  background: rgba(250, 204, 21, 0.1);
-  border-color: rgba(250, 204, 21, 0.32);
 }
 
-.up-drawer-footer {
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
+/* Visibilità responsiva: Efficientamento e Gestione solo su Tablet e PC */
+.desktop-tablet-only {
+  display: inline-flex;
+}
+
+@media (max-width: 767px) {
+  .desktop-tablet-only {
+    display: none !important;
+  }
+
+  .up-topbar {
+    padding: 9px 10px;
+    gap: 6px;
+  }
+
+  .up-brand-point-btn {
+    display: none;
+  }
+
+  .up-dept-select-compact {
+    max-width: 105px;
+    padding: 5px 6px !important;
+    font-size: 11px !important;
+  }
+}
+
+/* Barra discreta di rientro rapido alle Stanze */
+.up-back-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.up-back-rooms-btn {
+  background: transparent;
+  border: none;
+  color: var(--accent-gold);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 2px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.up-back-rooms-btn:hover {
+  color: #fef08a;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .up-main {
@@ -794,7 +828,7 @@ body {
   width: 100%;
   max-width: 1240px;
   margin: 0 auto;
-  padding: 20px 18px 44px;
+  padding: 18px 18px 44px;
 }
 
 /* =========================================================
@@ -890,6 +924,15 @@ body {
   background: var(--accent-red-hover);
 }
 
+.up-btn.success {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.up-btn.success:hover:not(:disabled) {
+  background: #15803d;
+}
+
 .up-btn.outline {
   background: transparent;
   border-color: var(--border-subtle);
@@ -906,8 +949,22 @@ body {
   color: #fca5a5;
 }
 
+.up-link-btn {
+  background: transparent;
+  border: none;
+  color: var(--accent-gold);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+
+.up-link-btn:hover {
+  text-decoration: underline;
+}
+
 /* =========================================================
-   HOME GRID — EDITORIAL IVORY & OBSIDIAN
+   HOME GRID — TESSERE AVORIO DELLE STANZE
    ========================================================= */
 .tris-grid {
   display: grid;
@@ -929,11 +986,11 @@ body {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  min-height: 92px;
+  min-height: 98px;
   padding: 20px 16px 14px;
   background: var(--ivory-card);
   color: var(--ivory-ink);
-  border: none;
+  border: 2px solid transparent;
   border-radius: 16px;
   overflow: hidden;
   text-align: left;
@@ -951,23 +1008,34 @@ body {
   transform: scale(0.985);
 }
 
+/* Lampeggio morbido (respiro) quando c'è almeno un paziente accettato in attesa */
+.tris-tile.is-pulsing {
+  border-color: #f59e0b;
+  animation: upRoomBreathe 2s infinite ease-in-out;
+}
+
+@keyframes upRoomBreathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.15), 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(250, 204, 21, 0.42), 0 12px 30px rgba(250, 204, 21, 0.25);
+  }
+}
+
 .tris-top-split {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: 9px;
+  height: 10px;
   display: flex;
 }
 
 .tris-split-room {
   flex: 1;
   background: var(--room-color, #2563eb);
-}
-
-.tris-split-activity {
-  flex: 1;
-  background: var(--activity-color, #ea580c);
 }
 
 .tris-body {
@@ -978,7 +1046,7 @@ body {
 }
 
 .tris-name {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 800;
   color: #09090b;
   line-height: 1.2;
@@ -994,6 +1062,20 @@ body {
   text-overflow: ellipsis;
 }
 
+.tris-waiting-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 800;
+}
+
 .tris-badge-wrap {
   display: flex;
   flex-direction: column;
@@ -1003,12 +1085,12 @@ body {
 }
 
 .tris-count {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   background: #09090b;
   color: #ffffff;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 800;
   display: flex;
   align-items: center;
@@ -1024,7 +1106,7 @@ body {
 }
 
 /* =========================================================
-   RIGHE PAZIENTI, TAG, CALENDARIO & SLOT
+   RIGHE PAZIENTI, STATI VISITA (ARRIVATO / IN VISITA) & TAG
    ========================================================= */
 .patient-row {
   background: var(--bg-surface);
@@ -1035,6 +1117,40 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Paziente accettato in sala d'attesa -> lampeggia */
+.patient-row.is-arrived {
+  border-color: rgba(250, 204, 21, 0.75);
+  background: rgba(250, 204, 21, 0.06);
+  animation: upPatientPulse 2s infinite ease-in-out;
+}
+
+/* Paziente chiamato in visita -> verde */
+.patient-row.is-in-visit {
+  border-color: rgba(34, 197, 94, 0.75);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+@keyframes upPatientPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.12);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.28);
+  }
+}
+
+@keyframes upSoftPulseRed {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.2);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.4);
+  }
 }
 
 .patient-header {
@@ -1042,6 +1158,64 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.patient-time {
+  font-size: 13px;
+  font-weight: 800;
+  color: #e4e4e7;
+  font-variant-numeric: tabular-nums;
+}
+
+.clinic-color-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 0.01em;
+}
+
+.arrival-number-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  background: #facc15;
+  color: #09090b;
+}
+
+.arrival-number-badge.green {
+  background: #22c55e;
+  color: #052e16;
+}
+
+/* Pulsante discreto Controllo sulla riga paziente */
+.followup-pill-btn {
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #18181f;
+  border: 1px solid rgba(250, 204, 21, 0.42);
+  color: #fde047;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+
+.followup-pill-btn:hover {
+  background: rgba(250, 204, 21, 0.14);
+  border-color: #facc15;
 }
 
 .patient-tags {
@@ -1076,6 +1250,72 @@ body {
   color: #fca5a5;
 }
 
+/* =========================================================
+   BOOKING FLOW (PRESTAZIONI, PRIORITÀ E DATE)
+   ========================================================= */
+.priority-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .priority-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.priority-btn {
+  padding: 14px 12px;
+  border-radius: 12px;
+  border: none;
+  font-size: 14px;
+  font-weight: 800;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.priority-btn:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+}
+
+.date-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.date-option {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.date-option:hover {
+  border-color: #52525b;
+}
+
+.date-option.selected {
+  border: 2px solid var(--accent-gold);
+  background: rgba(250, 204, 21, 0.1);
+}
+
+/* =========================================================
+   CALENDARIO, PILLS & SLOT
+   ========================================================= */
 .day-pills {
   display: flex;
   gap: 6px;
@@ -1227,6 +1467,73 @@ body {
 }
 
 /* =========================================================
+   DISPLAY SALA D'ATTESA (NERO ASSOLUTO AD ALTA LEGGIBILITÀ)
+   ========================================================= */
+.waiting-display-board {
+  background: #000000;
+  border: 1px solid #27272a;
+  border-radius: 20px;
+  padding: 18px;
+  min-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.waiting-columns-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 16px;
+  flex: 1;
+}
+
+.waiting-room-col {
+  background: #0a0a0d;
+  border: 1px solid #242429;
+  border-radius: 18px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.waiting-room-banner {
+  padding: 16px 14px;
+  text-align: center;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #ffffff;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.waiting-room-number-box {
+  flex: 1;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 12px;
+}
+
+.waiting-room-number {
+  font-size: clamp(72px, 11vw, 150px);
+  font-weight: 900;
+  line-height: 0.95;
+  color: #f5f5f7;
+  font-variant-numeric: tabular-nums;
+}
+
+.waiting-room-history {
+  background: #121216;
+  border-top: 1px solid #242429;
+  padding: 12px 14px;
+  text-align: center;
+}
+
+/* =========================================================
    REGOLE DI STAMPA PER REPORT DIREZIONE
    ========================================================= */
 @media print {
@@ -1236,8 +1543,7 @@ body {
   }
 
   .up-topbar,
-  .up-left-drawer,
-  .up-drawer-backdrop,
+  .up-back-strip,
   .no-print {
     display: none !important;
   }
