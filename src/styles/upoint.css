@@ -685,6 +685,19 @@ body {
   letter-spacing: -0.01em;
 }
 
+/* Badge del logo Agenda sempre giallo oro ad alto contrasto */
+.up-agenda-icon-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #09090b;
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 /* Spie operative vive al centro della plancia */
 .up-status-pill {
   position: relative;
@@ -892,6 +905,20 @@ body {
   border-color: #71717a;
 }
 
+/* Icona calendario gialla ad alta visibilità su tutti gli input data */
+.up-input[type="date"] {
+  color-scheme: dark;
+}
+
+.up-input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  background-color: rgba(250, 204, 21, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  border-radius: 6px;
+  padding: 4px;
+  filter: invert(83%) sepia(72%) saturate(650%) hue-rotate(357deg) brightness(104%) contrast(102%);
+}
+
 .up-btn {
   display: inline-flex;
   align-items: center;
@@ -922,6 +949,19 @@ body {
 
 .up-btn.primary:hover:not(:disabled) {
   background: var(--accent-red-hover);
+}
+
+.up-btn.gold {
+  background: var(--accent-gold);
+  border-color: var(--accent-gold);
+  color: #09090b;
+  font-weight: 800;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.38);
+}
+
+.up-btn.gold:hover:not(:disabled) {
+  background: var(--accent-gold-hover);
+  border-color: var(--accent-gold-hover);
 }
 
 .up-btn.success {
