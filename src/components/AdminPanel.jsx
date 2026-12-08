@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { formatDateIT } from '../engine/scheduling';
 
@@ -8,8 +8,12 @@ const DAYS = [
 ];
 
 const COLORS = [
-  '#2563eb', '#0284c7', '#0891b2', '#0d9488', '#16a34a', '#65a30d', '#ca8a04', '#d97706',
-  '#ea580c', '#dc2626', '#e11d48', '#db2777', '#c026d3', '#9333ea', '#6366f1', '#64748b',
+  '#1d4ed8', '#2563eb', '#3b82f6', '#0284c7', '#06b6d4', '#0891b2',
+  '#0d9488', '#14b8a6', '#059669', '#16a34a', '#22c55e', '#65a30d',
+  '#84cc16', '#eab308', '#ca8a04', '#d97706', '#f59e0b', '#ea580c',
+  '#f97316', '#dc2626', '#ef4444', '#e11d48', '#f43f5e', '#db2777',
+  '#ec4899', '#c026d3', '#d946ef', '#9333ea', '#a855f7', '#7c3aed',
+  '#6366f1', '#4f46e5', '#475569', '#64748b', '#78716c', '#a16207',
 ];
 
 const ROLES = ['CEO', 'Medico Master', 'Medico', 'Infermiere Master', 'Infermiere'];
@@ -17,11 +21,49 @@ const APP_URL = 'https://upoint-urooncologia.vercel.app/';
 
 const toMin = (t) => {
   if (!t) return 0;
-  const [h, m] = t.slice(0, 5).split(':').map(Number);
-  return h * 60 + m;
+  const [h, m] = String(t).slice(0, 5).split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
 };
 
-const fmtDays = (ids = []) => DAYS.filter((d) => ids.includes(d.id)).map((d) => d.label).join(', ');
+const fmtDays = (ids = []) =>
+  DAYS.filter((d) => ids.includes(d.id)).map((d) => d.label).join(', ');
+
+function ColorPickerField({ label, value, onChange }) {
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        <span className="up-label" style={{ margin: 0 }}>{label}</span>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#a1a1aa', cursor: 'pointer' }}>
+          <span>Sfumatura libera:</span>
+          <input
+            type="color"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            style={{ width: 28, height: 22, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+          />
+        </label>
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {COLORS.map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => onChange(c)}
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: '50%',
+              background: c,
+              border: value?.toLowerCase() === c.toLowerCase() ? '3px solid #facc15' : '1px solid #27272a',
+              cursor: 'pointer',
+              padding: 0,
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function AdminPanel({
   clinics,
@@ -48,14 +90,15 @@ export default function AdminPanel({
   const [editRoomId, setEditRoomId] = useState(null);
   const [roomName, setRoomName] = useState('');
   const [roomDesc, setRoomDesc] = useState('');
-  const [roomColor, setRoomColor] = useState(COLORS[0]);
+  const [roomColor, setRoomColor] = useState(COLORS[1]);
   const [roomMsg, setRoomMsg] = useState('');
 
   // Prestazioni
   const [editId, setEditId] = useState(null);
   const [name, setName] = useState('');
   const [roomId, setRoomId] = useState('');
-  const [color, setColor] = useState(COLORS[4]);
+  const [roomOccupants, setRoomOccupants] = useState([]);
+  const [color, setColor] = useState(COLORS[17]);
   const [gridPos, setGridPos] = useState(1);
   const [openDays, setOpenDays] = useState([1, 2, 3, 4, 5]);
   const [startTime, setStartTime] = useState('08:00');
@@ -66,7 +109,7 @@ export default function AdminPanel({
   const [sharedDeptIds, setSharedDeptIds] = useState([]);
   const [allSharedMap, setAllSharedMap] = useState({});
   const [msg, setMsg] = useState('');
-  const [conflictErr, setConflictErr] = useState('');
+  const [saveErr, setSaveErr] = useState('');
 
   // Chiusure & Utenti
   const [closures, setClosures] = useState([]);
@@ -85,9 +128,42 @@ export default function AdminPanel({
   }, [activeDepartmentId, clinics]);
 
   useEffect(() => {
+    if (!roomId) {
+      setRoomOccupants([]);
+      return;
+    }
+    supabase
+      .from('clinics')
+      .select('id, name, open_days, start_time, end_time, active')
+      .eq('room_id', roomId)
+      .eq('active', true)
+      .then(({ data }) => setRoomOccupants(data || []));
+  }, [roomId, clinics]);
+
+  useEffect(() => {
     if (tab === 'closures') loadClosures();
     if (tab === 'users') loadUsersAndStats();
   }, [tab, activeDepartmentId]);
+
+  // Controllo live anti-sovrapposizione stanza + orario
+  const liveConflict = useMemo(() => {
+    if (toMin(endTime) <= toMin(startTime)) {
+      return 'L’orario di fine deve essere successivo a quello di inizio.';
+    }
+    if (!roomId || !active) return null;
+
+    const s = toMin(startTime);
+    const e = toMin(endTime);
+    const others = roomOccupants.filter((c) => c.id !== editId && c.active);
+
+    for (const o of others) {
+      const shared = (o.open_days || []).filter((d) => openDays.includes(d));
+      if (shared.length > 0 && s < toMin(o.end_time) && toMin(o.start_time) < e) {
+        return `Sovrapposizione rilevata: "${o.name}" occupa già questa stanza il ${fmtDays(shared)} dalle ${String(o.start_time).slice(0, 5)} alle ${String(o.end_time).slice(0, 5)}.`;
+      }
+    }
+    return null;
+  }, [roomId, active, startTime, endTime, openDays, roomOccupants, editId]);
 
   async function createDepartment(e) {
     e.preventDefault();
@@ -149,7 +225,7 @@ export default function AdminPanel({
     setEditRoomId(null);
     setRoomName('');
     setRoomDesc('');
-    setRoomColor(COLORS[(rooms.length + 1) % COLORS.length]);
+    setRoomColor(COLORS[(rooms.length * 3 + 1) % COLORS.length]);
     loadRooms();
     onRefreshClinics();
   }
@@ -165,7 +241,7 @@ export default function AdminPanel({
     setEditId(null);
     setName('');
     setRoomId('');
-    setColor(COLORS[clinics.length % COLORS.length]);
+    setColor(COLORS[(clinics.length * 4 + 5) % COLORS.length]);
     setGridPos(clinics.length + 1);
     setOpenDays([1, 2, 3, 4, 5]);
     setStartTime('08:00');
@@ -174,7 +250,7 @@ export default function AdminPanel({
     setAllowExtra(true);
     setActive(true);
     setSharedDeptIds([]);
-    setConflictErr('');
+    setSaveErr('');
   }
 
   function startEditClinic(c) {
@@ -191,29 +267,14 @@ export default function AdminPanel({
     setActive(c.active);
     setSharedDeptIds(allSharedMap[c.id] || []);
     setMsg('');
-    setConflictErr('');
-  }
-
-  function findConflict() {
-    if (!roomId || !active) return null;
-    const s = toMin(startTime);
-    const e = toMin(endTime);
-    if (e <= s) return 'L’orario di fine deve essere successivo a quello di inizio.';
-    for (const o of clinics.filter((c) => c.room_id === roomId && c.active && c.id !== editId)) {
-      const shared = (o.open_days || []).filter((d) => openDays.includes(d));
-      if (shared.length && s < toMin(o.end_time) && toMin(o.start_time) < e) {
-        return `Sovrapposizione con "${o.name}" (${fmtDays(shared)} ${o.start_time.slice(0, 5)}–${o.end_time.slice(0, 5)}).`;
-      }
-    }
-    return null;
+    setSaveErr('');
   }
 
   async function saveClinic(e) {
     e.preventDefault();
     setMsg('');
-    setConflictErr('');
-    const err = findConflict();
-    if (err) return setConflictErr(err);
+    setSaveErr('');
+    if (liveConflict) return setSaveErr(liveConflict);
 
     const payload = {
       name: name.trim(),
@@ -231,10 +292,12 @@ export default function AdminPanel({
 
     let savedId = editId;
     if (editId) {
-      await supabase.from('clinics').update(payload).eq('id', editId);
+      const { error } = await supabase.from('clinics').update(payload).eq('id', editId);
+      if (error) return setSaveErr(error.message || 'Errore durante il salvataggio.');
       setMsg('Prestazione aggiornata.');
     } else {
-      const { data } = await supabase.from('clinics').insert(payload).select().single();
+      const { data, error } = await supabase.from('clinics').insert(payload).select().single();
+      if (error) return setSaveErr(error.message || 'Errore durante il salvataggio.');
       savedId = data?.id;
       setMsg('Nuova prestazione creata.');
     }
@@ -323,6 +386,8 @@ export default function AdminPanel({
   const flaggableDepts = isCEO ? departments : accessibleDepartments;
   const otherDepts = departments.filter((d) => d.id !== activeDepartmentId);
   const activeDeptName = deptMap[activeDepartmentId] || 'Reparto';
+  const selectedRoomObj = roomMap[roomId] || null;
+  const otherOccupantsInRoom = roomOccupants.filter((o) => o.id !== editId);
   const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=16&data=${encodeURIComponent(APP_URL)}`;
 
   return (
@@ -377,14 +442,7 @@ export default function AdminPanel({
             <h3 style={{ marginTop: 0 }}>{editRoomId ? 'Modifica Stanza' : `Nuova Stanza — ${activeDeptName}`}</h3>
             <form onSubmit={saveRoom} className="up-form">
               <label className="up-label">Nome Stanza<input className="up-input" placeholder="es. Stanza 1 - Endoscopia" value={roomName} onChange={(e) => setRoomName(e.target.value)} required /></label>
-              <div>
-                <span className="up-label" style={{ marginBottom: 6 }}>Colore Stanza (1° colore)</span>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {COLORS.map((c) => (
-                    <button key={c} type="button" onClick={() => setRoomColor(c)} style={{ width: 28, height: 28, borderRadius: '50%', background: c, border: roomColor === c ? '3px solid #facc15' : '2px solid #27272a', cursor: 'pointer' }} />
-                  ))}
-                </div>
-              </div>
+              <ColorPickerField label="Colore Stanza (1° colore)" value={roomColor} onChange={setRoomColor} />
               <label className="up-label">Note / Piano<input className="up-input" value={roomDesc} onChange={(e) => setRoomDesc(e.target.value)} /></label>
               {roomMsg && <div className="up-alert success">{roomMsg}</div>}
               <div style={{ display: 'flex', gap: 8 }}>
@@ -417,21 +475,43 @@ export default function AdminPanel({
             <h3 style={{ marginTop: 0 }}>{editId ? 'Modifica Prestazione' : `Nuova Prestazione — ${activeDeptName}`}</h3>
             <form onSubmit={saveClinic} className="up-form">
               <label className="up-label">Nome Prestazione<input className="up-input" value={name} onChange={(e) => setName(e.target.value)} required /></label>
+
               <label className="up-label">
                 Stanza fisica (1° colore)
-                <select className="up-select" value={roomId} onChange={(e) => { setRoomId(e.target.value); setConflictErr(''); }}>
+                <select className="up-select" value={roomId} onChange={(e) => { setRoomId(e.target.value); setSaveErr(''); }}>
                   <option value="">— Nessuna stanza —</option>
                   {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                 </select>
               </label>
-              <div>
-                <span className="up-label" style={{ marginBottom: 6 }}>Colore Attività (2° colore)</span>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {COLORS.map((c) => (
-                    <button key={c} type="button" onClick={() => setColor(c)} style={{ width: 28, height: 28, borderRadius: '50%', background: c, border: color === c ? '3px solid #facc15' : '2px solid #27272a', cursor: 'pointer' }} />
-                  ))}
+
+              {/* Stato occupazione live della stanza selezionata */}
+              {roomId && (
+                <div style={{ padding: '8px 12px', background: '#18181d', borderRadius: 10, border: '1px solid #27272a', fontSize: 12 }}>
+                  <div style={{ fontWeight: 700, color: '#e4e4e7', marginBottom: 4 }}>
+                    Occupazione attuale di {selectedRoomObj?.name || 'questa stanza'}:
+                  </div>
+                  {otherOccupantsInRoom.length === 0 ? (
+                    <span className="up-muted">Stanza completamente libera in tutti i giorni e orari.</span>
+                  ) : (
+                    otherOccupantsInRoom.map((o) => (
+                      <div key={o.id} className="up-muted">
+                        • <strong>{o.name}</strong>: {fmtDays(o.open_days)} ({String(o.start_time).slice(0, 5)}–{String(o.end_time).slice(0, 5)})
+                      </div>
+                    ))
+                  )}
                 </div>
+              )}
+
+              <ColorPickerField label="Colore Attività (2° colore)" value={color} onChange={setColor} />
+
+              {/* Anteprima doppia banda */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: '#18181d', borderRadius: 10, border: '1px solid #27272a' }}>
+                <span style={{ width: 52, height: 10, borderRadius: 4, background: selectedRoomObj ? `linear-gradient(90deg, ${selectedRoomObj.color || '#2563eb'} 50%, ${color} 50%)` : color }} />
+                <span className="up-muted" style={{ fontSize: 12 }}>
+                  Anteprima doppia banda: {selectedRoomObj ? `${selectedRoomObj.name} + Attività` : 'Solo Attività'}
+                </span>
               </div>
+
               <div className="day-pills">
                 {DAYS.map((d) => (
                   <button key={d.id} type="button" className={`day-pill ${openDays.includes(d.id) ? 'active' : ''}`} onClick={() => setOpenDays((p) => (p.includes(d.id) ? p.filter((x) => x !== d.id) : [...p, d.id].sort()))}>
@@ -439,10 +519,12 @@ export default function AdminPanel({
                   </button>
                 ))}
               </div>
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <label className="up-label">Inizio<input type="time" className="up-input" value={startTime} onChange={(e) => setStartTime(e.target.value)} /></label>
                 <label className="up-label">Fine<input type="time" className="up-input" value={endTime} onChange={(e) => setEndTime(e.target.value)} /></label>
               </div>
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <label className="up-label">
                   Slot (min)
@@ -452,6 +534,7 @@ export default function AdminPanel({
                 </label>
                 <label className="up-label">Ordine (1, 2, 3...)<input type="number" min="1" className="up-input" value={gridPos} onChange={(e) => setGridPos(e.target.value)} required /></label>
               </div>
+
               {otherDepts.length > 0 && (
                 <div style={{ padding: 10, background: '#18181d', borderRadius: 10, border: '1px solid #27272a' }}>
                   <span className="up-label" style={{ marginBottom: 6 }}>Condividi con altri reparti</span>
@@ -463,13 +546,19 @@ export default function AdminPanel({
                   ))}
                 </div>
               )}
+
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={allowExtra} onChange={(e) => setAllowExtra(e.target.checked)} />Consenti Extra Slot</label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />Prestazione attiva</label>
-              {conflictErr && <div className="up-alert error">{conflictErr}</div>}
+
+              {liveConflict && <div className="up-alert error">{liveConflict}</div>}
+              {!liveConflict && saveErr && <div className="up-alert error">{saveErr}</div>}
               {msg && <div className="up-alert success">{msg}</div>}
+
               <div style={{ display: 'flex', gap: 8 }}>
                 {editId && <button type="button" className="up-btn outline" onClick={resetClinic}>Annulla</button>}
-                <button type="submit" className="up-btn primary" style={{ flex: 1 }}>{editId ? 'Salva modifiche' : 'Crea Prestazione'}</button>
+                <button type="submit" className="up-btn primary" style={{ flex: 1 }} disabled={!!liveConflict}>
+                  {editId ? 'Salva modifiche' : 'Crea Prestazione'}
+                </button>
               </div>
             </form>
           </div>
@@ -481,7 +570,7 @@ export default function AdminPanel({
               <div key={c.id} className="patient-row">
                 <div className="patient-header">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ width: 22, height: 14, borderRadius: 4, background: r ? `linear-gradient(90deg, ${r.color || '#3b82f6'} 50%, ${c.color} 50%)` : c.color, display: 'inline-block' }} />
+                    <span style={{ width: 24, height: 14, borderRadius: 4, background: r ? `linear-gradient(90deg, ${r.color || '#3b82f6'} 50%, ${c.color} 50%)` : c.color, display: 'inline-block' }} />
                     <div>
                       <strong>{c.name}</strong>
                       {r && <span className="tag" style={{ background: 'rgba(250,204,21,0.14)', color: '#facc15', marginLeft: 6 }}>{r.name}</span>}
