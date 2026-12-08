@@ -20,13 +20,20 @@ export default function Login() {
     if (!clean) return '';
     if (clean.includes('@')) return clean.toLowerCase();
 
+    // 1. Ricerca sicura tramite funzione RPC (bypassa il blocco RLS pre-login)
+    const { data: rpcEmail } = await supabase.rpc('get_login_email', {
+      p_identifier: clean,
+    });
+    if (rpcEmail) return String(rpcEmail).trim().toLowerCase();
+
+    // 2. Fallback su tabella profiles
     const { data } = await supabase
       .from('profiles')
       .select('email')
       .ilike('username', clean)
       .maybeSingle();
 
-    if (data?.email) return data.email.toLowerCase();
+    if (data?.email) return data.email.trim().toLowerCase();
     return `${clean.toLowerCase()}@upoint.local`;
   }
 
