@@ -13,8 +13,10 @@ const DAYS = [
 ];
 
 const COLOR_PRESETS = [
-  '#2563eb', '#16a34a', '#9333ea', '#ea580c',
-  '#0891b2', '#db2777', '#4f46e5', '#0f766e',
+  '#2563eb', '#0284c7', '#0891b2', '#0d9488',
+  '#16a34a', '#65a30d', '#ca8a04', '#d97706',
+  '#ea580c', '#dc2626', '#e11d48', '#db2777',
+  '#c026d3', '#9333ea', '#6366f1', '#64748b',
 ];
 
 const ROLES = ['CEO', 'Medico Master', 'Medico', 'Infermiere Master', 'Infermiere'];
@@ -45,23 +47,25 @@ export default function AdminPanel({
   const [tab, setTab] = useState(isCEO ? 'departments' : 'rooms');
   const [copied, setCopied] = useState(false);
 
-  // Stato Reparti & Plessi (solo CEO)
-  const [deptName, setDeptName] = useState('');
+  // Stato Ospedale / Plesso / Reparto (solo CEO)
+  const [deptHospital, setDeptHospital] = useState('AOM');
   const [deptSite, setDeptSite] = useState('');
+  const [deptName, setDeptName] = useState('');
   const [deptMsg, setDeptMsg] = useState('');
 
-  // Stato Stanze
+  // Stato Stanze (con colore stanza)
   const [rooms, setRooms] = useState([]);
   const [editingRoomId, setEditingRoomId] = useState(null);
   const [roomName, setRoomName] = useState('');
   const [roomDesc, setRoomDesc] = useState('');
+  const [roomColor, setRoomColor] = useState(COLOR_PRESETS[0]);
   const [roomMsg, setRoomMsg] = useState('');
 
-  // Stato Prestazioni
+  // Stato Prestazioni (illimitate, con colore attività)
   const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState('');
   const [roomId, setRoomId] = useState('');
-  const [color, setColor] = useState('#2563eb');
+  const [color, setColor] = useState(COLOR_PRESETS[4]);
   const [gridPosition, setGridPosition] = useState(1);
   const [openDays, setOpenDays] = useState([1, 2, 3, 4, 5]);
   const [startTime, setStartTime] = useState('08:00');
@@ -96,23 +100,26 @@ export default function AdminPanel({
   async function createDepartment(e) {
     e.preventDefault();
     setDeptMsg('');
-    const cleanName = deptName.trim();
+    const cleanHosp = deptHospital.trim();
     const cleanSite = deptSite.trim();
-    if (!cleanName || !cleanSite) return;
+    const cleanName = deptName.trim();
+    if (!cleanHosp || !cleanSite || !cleanName) return;
 
-    const fullName = `${cleanName} — ${cleanSite}`;
+    const fullName = `${cleanName} — ${cleanSite} (${cleanHosp})`;
     const { data, error } = await supabase
       .from('departments')
       .insert({
         name: fullName,
-        description: `Plesso: ${cleanSite}`,
+        hospital: cleanHosp,
+        site: cleanSite,
+        description: `${cleanHosp} • Plesso ${cleanSite}`,
         active: true,
       })
       .select()
       .single();
 
     if (error) {
-      setDeptMsg('Esiste già un reparto con questo nome e plesso.');
+      setDeptMsg('Esiste già un reparto con questi dati.');
       return;
     }
 
@@ -139,6 +146,7 @@ export default function AdminPanel({
     const payload = {
       name: roomName.trim(),
       description: roomDesc.trim() || null,
+      color: roomColor,
       department_id: activeDepartmentId,
       active: true,
     };
@@ -154,13 +162,16 @@ export default function AdminPanel({
     setEditingRoomId(null);
     setRoomName('');
     setRoomDesc('');
+    setRoomColor(COLOR_PRESETS[(rooms.length + 1) % COLOR_PRESETS.length]);
     loadRooms();
+    onRefreshClinics();
   }
 
   function startEditRoom(r) {
     setEditingRoomId(r.id);
     setRoomName(r.name);
     setRoomDesc(r.description || '');
+    setRoomColor(r.color || COLOR_PRESETS[0]);
     setRoomMsg('');
   }
 
@@ -192,7 +203,7 @@ export default function AdminPanel({
     setEditingId(c.id);
     setName(c.name);
     setRoomId(c.room_id || '');
-    setColor(c.color);
+    setColor(c.color || COLOR_PRESETS[0]);
     setGridPosition(c.grid_position || 1);
     setOpenDays(c.open_days || [1, 2, 3, 4, 5]);
     setStartTime(c.start_time.slice(0, 5));
@@ -352,11 +363,12 @@ export default function AdminPanel({
     }
   }
 
-  const roomNameMap = {};
+  const roomMap = {};
   rooms.forEach((r) => {
-    roomNameMap[r.id] = r.name;
+    roomMap[r.id] = r;
   });
 
+  const selectedRoomObj = roomMap[roomId] || null;
   const activeDeptName = departments.find((d) => d.id === activeDepartmentId)?.name || 'Reparto';
   const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=16&data=${encodeURIComponent(APP_URL)}`;
 
@@ -412,15 +424,35 @@ export default function AdminPanel({
         </button>
       </div>
 
-      {/* TAB 0: REPARTI & PLESSI (SOLO CEO) */}
+      {/* TAB 0: OSPEDALI, PLESSI & REPARTI (SOLO CEO) */}
       {tab === 'departments' && isCEO && (
         <div>
           <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>Nuovo Reparto / Plesso</h3>
+            <h3 style={{ marginTop: 0 }}>Nuovo Ospedale / Plesso / Reparto</h3>
             <p className="up-muted" style={{ marginBottom: 14 }}>
-              Crea una nuova cartella reparto indipendente (es. Cardiologia — Villa Scassi) per configurarne stanze, prestazioni e personale.
+              Crea una nuova cartella reparto indipendente specificando Azienda/Ospedale, Plesso e Reparto.
             </p>
             <form onSubmit={createDepartment} className="up-form">
+              <label className="up-label">
+                Ospedale / Azienda
+                <input
+                  className="up-input"
+                  placeholder="es. AOM, San Martino, Galliera"
+                  value={deptHospital}
+                  onChange={(e) => setDeptHospital(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="up-label">
+                Plesso / Presidio
+                <input
+                  className="up-input"
+                  placeholder="es. Villa Scassi, Micone, Gallino"
+                  value={deptSite}
+                  onChange={(e) => setDeptSite(e.target.value)}
+                  required
+                />
+              </label>
               <label className="up-label">
                 Reparto
                 <input
@@ -428,16 +460,6 @@ export default function AdminPanel({
                   placeholder="es. Urologia, Oncologia, Cardiologia"
                   value={deptName}
                   onChange={(e) => setDeptName(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="up-label">
-                Plesso / Ospedale
-                <input
-                  className="up-input"
-                  placeholder="es. Villa Scassi, Micone, Gallino"
-                  value={deptSite}
-                  onChange={(e) => setDeptSite(e.target.value)}
                   required
                 />
               </label>
@@ -466,6 +488,11 @@ export default function AdminPanel({
                     {isCurrent && (
                       <span className="tag done" style={{ marginLeft: 8 }}>Attivo</span>
                     )}
+                    {d.hospital && (
+                      <div className="up-muted" style={{ fontSize: 12 }}>
+                        {d.hospital} {d.site ? `• ${d.site}` : ''}
+                      </div>
+                    )}
                   </div>
                   {!isCurrent && (
                     <button
@@ -483,7 +510,7 @@ export default function AdminPanel({
         </div>
       )}
 
-      {/* TAB 1: STANZE FISICHE */}
+      {/* TAB 1: STANZE FISICHE (PRIMO COLORE) */}
       {tab === 'rooms' && (
         <div>
           <div className="up-card">
@@ -491,7 +518,7 @@ export default function AdminPanel({
               {editingRoomId ? 'Modifica Stanza' : `Nuova Stanza — ${activeDeptName}`}
             </h3>
             <p className="up-muted" style={{ marginBottom: 14 }}>
-              Crea le stanze fisiche di questo reparto. Poi assegna le prestazioni nella scheda &quot;Prestazioni&quot;: Upoint impedirà sovrapposizioni di giorni e orari nella stessa stanza.
+              Il colore della stanza sarà il <strong>primo colore</strong> visibile sui pulsanti delle prestazioni che si svolgono qui dentro.
             </p>
             <form onSubmit={saveRoom} className="up-form">
               <label className="up-label">
@@ -504,6 +531,28 @@ export default function AdminPanel({
                   required
                 />
               </label>
+
+              <div>
+                <span className="up-label" style={{ marginBottom: 6 }}>Colore Stanza (1° colore)</span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {COLOR_PRESETS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setRoomColor(c)}
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: '50%',
+                        background: c,
+                        border: roomColor === c ? '3px solid #facc15' : '2px solid #27272a',
+                        cursor: 'pointer',
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+
               <label className="up-label">
                 Note / Piano (opzionale)
                 <input
@@ -513,6 +562,7 @@ export default function AdminPanel({
                   onChange={(e) => setRoomDesc(e.target.value)}
                 />
               </label>
+
               {roomMsg && <div className="up-alert success">{roomMsg}</div>}
               <div style={{ display: 'flex', gap: 10 }}>
                 {editingRoomId && (
@@ -544,13 +594,24 @@ export default function AdminPanel({
           {rooms.map((r) => {
             const assigned = clinics.filter((c) => c.room_id === r.id);
             return (
-              <div key={r.id} className="up-card">
+              <div key={r.id} className="up-card" style={{ borderLeft: `4px solid ${r.color || '#3b82f6'}` }}>
                 <div className="patient-header" style={{ marginBottom: 8 }}>
-                  <div>
-                    <strong>{r.name}</strong>
-                    {r.description && (
-                      <div className="up-muted" style={{ fontSize: 12 }}>{r.description}</div>
-                    )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: '50%',
+                        background: r.color || '#3b82f6',
+                        display: 'inline-block',
+                      }}
+                    />
+                    <div>
+                      <strong>{r.name}</strong>
+                      {r.description && (
+                        <div className="up-muted" style={{ fontSize: 12 }}>{r.description}</div>
+                      )}
+                    </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button
@@ -601,7 +662,7 @@ export default function AdminPanel({
         </div>
       )}
 
-      {/* TAB 2: PRESTAZIONI / SERVIZI */}
+      {/* TAB 2: PRESTAZIONI ILLIMITATE (SECONDO COLORE) */}
       {tab === 'clinics' && (
         <div>
           <div className="up-card">
@@ -621,7 +682,7 @@ export default function AdminPanel({
               </label>
 
               <label className="up-label">
-                Stanza fisica assegnata
+                Stanza fisica assegnata (1° colore)
                 <select
                   className="up-select"
                   value={roomId}
@@ -630,7 +691,7 @@ export default function AdminPanel({
                     setConflictError('');
                   }}
                 >
-                  <option value="">— Nessuna stanza (libera) —</option>
+                  <option value="">— Nessuna stanza (colore singolo) —</option>
                   {rooms.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.name}
@@ -640,7 +701,7 @@ export default function AdminPanel({
               </label>
 
               <div>
-                <span className="up-label" style={{ marginBottom: 6 }}>Colore nella griglia</span>
+                <span className="up-label" style={{ marginBottom: 6 }}>Colore Attività (2° colore)</span>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {COLOR_PRESETS.map((c) => (
                     <button
@@ -648,8 +709,8 @@ export default function AdminPanel({
                       type="button"
                       onClick={() => setColor(c)}
                       style={{
-                        width: 34,
-                        height: 34,
+                        width: 30,
+                        height: 30,
                         borderRadius: '50%',
                         background: c,
                         border: color === c ? '3px solid #facc15' : '2px solid #27272a',
@@ -658,6 +719,25 @@ export default function AdminPanel({
                     />
                   ))}
                 </div>
+              </div>
+
+              {/* Anteprima doppio colore */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: '#18181d', borderRadius: 12, border: '1px solid #27272a' }}>
+                <span
+                  style={{
+                    width: 44,
+                    height: 8,
+                    borderRadius: 999,
+                    background: selectedRoomObj
+                      ? `linear-gradient(90deg, ${selectedRoomObj.color || '#3b82f6'} 50%, ${color} 50%)`
+                      : color,
+                  }}
+                />
+                <span className="up-muted" style={{ fontSize: 12 }}>
+                  {selectedRoomObj
+                    ? `Anteprima doppio colore: ${selectedRoomObj.name} + Attività`
+                    : 'Anteprima colore singolo (assegna una stanza per il doppio colore)'}
+                </span>
               </div>
 
               <div>
@@ -699,7 +779,7 @@ export default function AdminPanel({
                   </select>
                 </label>
                 <label className="up-label">
-                  Ordine nella griglia (1, 2, 3...)
+                  Ordine griglia (illimitato: 1, 2, 3...)
                   <input
                     type="number"
                     min="1"
@@ -737,30 +817,43 @@ export default function AdminPanel({
             </form>
           </div>
 
-          {clinics.map((c) => (
-            <div key={c.id} className="patient-row">
-              <div className="patient-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span style={{ width: 16, height: 16, borderRadius: 4, background: c.color, display: 'inline-block' }} />
-                  <div>
-                    <strong>{c.name}</strong>{' '}
-                    {c.room_id && (
-                      <span className="tag" style={{ background: 'rgba(250, 204, 21, 0.14)', color: '#facc15', marginLeft: 4 }}>
-                        {roomNameMap[c.room_id] || 'Stanza'}
-                      </span>
-                    )}
-                    {!c.active && <span className="tag warn" style={{ marginLeft: 4 }}>Disattiva</span>}
-                    <div className="up-muted" style={{ fontSize: 12 }}>
-                      {formatDays(c.open_days)} • {c.start_time.slice(0, 5)}–{c.end_time.slice(0, 5)} • {c.slot_duration} min • Ordine {c.grid_position}
+          {clinics.map((c) => {
+            const rObj = roomMap[c.room_id];
+            return (
+              <div key={c.id} className="patient-row">
+                <div className="patient-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span
+                      style={{
+                        width: 22,
+                        height: 14,
+                        borderRadius: 4,
+                        background: rObj
+                          ? `linear-gradient(90deg, ${rObj.color || '#3b82f6'} 50%, ${c.color} 50%)`
+                          : c.color,
+                        display: 'inline-block',
+                      }}
+                    />
+                    <div>
+                      <strong>{c.name}</strong>{' '}
+                      {rObj && (
+                        <span className="tag" style={{ background: 'rgba(250, 204, 21, 0.14)', color: '#facc15', marginLeft: 4 }}>
+                          {rObj.name}
+                        </span>
+                      )}
+                      {!c.active && <span className="tag warn" style={{ marginLeft: 4 }}>Disattiva</span>}
+                      <div className="up-muted" style={{ fontSize: 12 }}>
+                        {formatDays(c.open_days)} • {c.start_time.slice(0, 5)}–{c.end_time.slice(0, 5)} • {c.slot_duration} min • Ordine {c.grid_position}
+                      </div>
                     </div>
                   </div>
+                  <button className="up-btn outline" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => startEditClinic(c)}>
+                    Modifica
+                  </button>
                 </div>
-                <button className="up-btn outline" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => startEditClinic(c)}>
-                  Modifica
-                </button>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
