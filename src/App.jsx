@@ -1,11 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from './services/supabaseClient';
 import { formatDateISO, formatDateIT } from './engine/scheduling';
 import UpointLogo from './components/UpointLogo';
 import Login from './components/Login';
 import HomeGrid from './components/HomeGrid';
 import BookingFlow from './components/BookingFlow';
-import ClinicDayView from './components/ClinicDayView';
+import RoomDayView from './components/RoomDayView';
+import ReceptionView from './components/ReceptionView';
+import WaitingRoomDisplay from './components/WaitingRoomDisplay';
 import AdminPanel from './components/AdminPanel';
 import AlertsView from './components/AlertsView';
 import DayOverview from './components/DayOverview';
@@ -23,16 +25,20 @@ export default function App() {
   const [activeDepartmentId, setActiveDepartmentId] = useState(null);
 
   const [clinics, setClinics] = useState([]);
-  const [todayCounts, setTodayCounts] = useState({});
+  const [todayAppointments, setTodayAppointments] = useState([]);
   const [unscheduled, setUnscheduled] = useState([]);
   const [myAlerts, setMyAlerts] = useState([]);
+  const [supervisionAlertsCount, setSupervisionAlertsCount] = useState(0);
 
-  // 'home' | 'today' | 'agenda' | 'queue' | 'alerts' | 'efficiency' | 'admin' | 'profile'
+  // 'home' | 'agenda' | 'reception' | 'display' | 'queue' | 'alerts' | 'efficiency' | 'admin' | 'profile'
   const [activeTab, setActiveTab] = useState('home');
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [selectedClinic, setSelectedClinic] = useState(null);
-  const [selectedClinicDate, setSelectedClinicDate] = useState(null);
+  const [selectedRoom, setSelectedRoom] = useState(null);
+  const [selectedRoomDate, setSelectedRoomDate] = useState(null);
   const [bookingContext, setBookingContext] = useState(null);
+
+  // Toggle riservato al CEO per attivare/nascondere la spunta CUP ✓ nella plancia
+  const [ceoShowCupBadge, setCeoShowCupBadge] = useState(false);
+  const [uPressed, setUPressed] = useState(false);
 
   const [queuePending, setQueuePending] = useState(null);
   const [newPassword, setNewPassword] = useState('');
@@ -52,20 +58,11 @@ export default function App() {
         setProfile(null);
         setActiveDepartmentId(null);
         setAccessibleDepartments([]);
-        setDrawerOpen(false);
         setLoadingAuth(false);
       }
     });
 
     return () => listener.subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    function onKeyDown(e) {
-      if (e.key === 'Escape') setDrawerOpen(false);
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   useEffect(() => {
@@ -89,6 +86,27 @@ export default function App() {
       refreshDepartmentData(activeDepartmentId);
     }
   }, [profile, activeDepartmentId]);
+
+  // Aggiornamento in tempo reale dello stato pazienti della giornata (lampeggio Stanze)
+  useEffect(() => {
+    if (!profile || !activeDepartmentId) return;
+
+    const channel = supabase
+      .channel('home-rooms-live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'appointments' },
+        () => {
+          loadTodayAppointments();
+          loadUnscheduled();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [profile, activeDepartmentId, clinics.length]);
 
   async function loadProfile(userId) {
     setLoadingAuth(true);
@@ -133,7 +151,10 @@ export default function App() {
 
     const stillValid = allowed.some((d) => d.id === activeDepartmentId);
     if (!activeDepartmentId || !stillValid) {
-      if (currentProfile.department_id && allowed.some((d) => d.id === currentProfile.department_id)) {
+      if (
+        currentProfile.department_id &&
+        allowed.some((d) => d.id === currentProfile.department_id)
+      ) {
         setActiveDepartmentId(currentProfile.department_id);
       } else if (allowed.length > 0) {
         setActiveDepartmentId(allowed[0].id);
@@ -153,7 +174,7 @@ export default function App() {
 
     let query = supabase
       .from('clinics')
-      .select('*, rooms(name, color)')
+      .select('*, rooms(id, name, color)')
       .order('grid_position', { ascending: true });
 
     if (sharedIds.length > 0) {
@@ -168,28 +189,24 @@ export default function App() {
 
     const clinicIds = deptClinics.map((c) => c.id);
     await Promise.all([
-      loadTodayCounts(clinicIds),
+      loadTodayAppointments(clinicIds),
       loadUnscheduled(clinicIds),
     ]);
   }
 
-  async function loadTodayCounts(clinicIds = clinics.map((c) => c.id)) {
+  async function loadTodayAppointments(clinicIds = clinics.map((c) => c.id)) {
     if (!clinicIds || clinicIds.length === 0) {
-      setTodayCounts({});
+      setTodayAppointments([]);
       return;
     }
     const today = formatDateISO(new Date());
     const { data } = await supabase
       .from('appointments')
-      .select('clinic_id')
+      .select('id, clinic_id, visit_status, arrival_number')
       .eq('appointment_date', today)
       .in('clinic_id', clinicIds);
 
-    const counts = {};
-    (data || []).forEach((row) => {
-      counts[row.clinic_id] = (counts[row.clinic_id] || 0) + 1;
-    });
-    setTodayCounts(counts);
+    setTodayAppointments(data || []);
   }
 
   async function loadUnscheduled(clinicIds = clinics.map((c) => c.id)) {
@@ -209,19 +226,70 @@ export default function App() {
 
   async function loadMyAlerts() {
     if (!profile) return;
-    const { data } = await supabase
+    const isCEOUser = profile.role === 'CEO';
+    const isPrimarioUser = Boolean(profile.can_efficiency) && !isCEOUser;
+
+    const { data: mine } = await supabase
       .from('alerts')
       .select('*')
       .eq('recipient_id', profile.id)
       .eq('resolved', false)
       .order('created_at', { ascending: false });
-    setMyAlerts(data || []);
+
+    setMyAlerts(mine || []);
+
+    if (isCEOUser || isPrimarioUser) {
+      const { data: others } = await supabase
+        .from('alerts')
+        .select('id')
+        .neq('recipient_id', profile.id)
+        .eq('resolved', false);
+      setSupervisionAlertsCount((others || []).length);
+    } else {
+      setSupervisionAlertsCount(0);
+    }
   }
 
-  async function resolveAlertFromHome(alertId) {
-    await supabase.from('alerts').update({ resolved: true }).eq('id', alertId);
-    setMyAlerts((prev) => prev.filter((a) => a.id !== alertId));
-  }
+  // Costruisce le Stanze raggruppando le prestazioni attive per room_id
+  const rooms = useMemo(() => {
+    const activeClinics = clinics
+      .filter((c) => c.active)
+      .sort((a, b) => (a.grid_position || 999) - (b.grid_position || 999));
+
+    const map = new Map();
+
+    activeClinics.forEach((clinic) => {
+      const rId = clinic.room_id || 'unassigned';
+      if (!map.has(rId)) {
+        map.set(rId, {
+          id: rId,
+          name: clinic.rooms?.name || 'Senza stanza assegnata',
+          color: clinic.rooms?.color || clinic.color || '#facc15',
+          clinics: [],
+          clinicIds: [],
+          minPosition: clinic.grid_position || 999,
+          todayCount: 0,
+          arrivedCount: 0,
+        });
+      }
+      const entry = map.get(rId);
+      entry.clinics.push(clinic);
+      entry.clinicIds.push(clinic.id);
+      if ((clinic.grid_position || 999) < entry.minPosition) {
+        entry.minPosition = clinic.grid_position || 999;
+      }
+    });
+
+    const list = Array.from(map.values()).sort((a, b) => a.minPosition - b.minPosition);
+
+    list.forEach((room) => {
+      const roomAppts = todayAppointments.filter((a) => room.clinicIds.includes(a.clinic_id));
+      room.todayCount = roomAppts.length;
+      room.arrivedCount = roomAppts.filter((a) => a.visit_status === 'arrived').length;
+    });
+
+    return list;
+  }, [clinics, todayAppointments]);
 
   async function confirmQueueAction(appt) {
     if (!queuePending) return;
@@ -274,9 +342,8 @@ export default function App() {
 
   async function handleLogout() {
     await supabase.auth.signOut();
-    setDrawerOpen(false);
-    setSelectedClinic(null);
-    setSelectedClinicDate(null);
+    setSelectedRoom(null);
+    setSelectedRoomDate(null);
     setBookingContext(null);
     setActiveTab('home');
     if (typeof window !== 'undefined' && window.location.pathname === '/efficientamento') {
@@ -298,16 +365,35 @@ export default function App() {
 
   const isCEO = profile.role === 'CEO';
   const isPrimario = Boolean(profile.can_efficiency);
+  const isNurseMaster = profile.role === 'Infermiere Master';
+  const isDoctorRole = ['CEO', 'Medico Master', 'Medico'].includes(profile.role);
+
   const canManageClinics = isCEO || profile.role === 'Medico Master';
   const canAccessEfficiency = isCEO || isPrimario;
+  const canSeeCupBadge = isNurseMaster || (isCEO && ceoShowCupBadge);
+  const canSeeReception = isNurseMaster || isCEO;
   const canSwitchDept = accessibleDepartments.length > 1;
-  const activeDept = accessibleDepartments.find((d) => d.id === activeDepartmentId)
-    || allDepartments.find((d) => d.id === activeDepartmentId);
+
+  const activeDept =
+    accessibleDepartments.find((d) => d.id === activeDepartmentId) ||
+    allDepartments.find((d) => d.id === activeDepartmentId);
+
+  const isAwayFromHome =
+    activeTab !== 'home' || Boolean(selectedRoom) || Boolean(bookingContext);
+
+  function triggerTactileHome() {
+    setUPressed(true);
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(14);
+    }
+    setTimeout(() => setUPressed(false), 160);
+    openTab('home');
+  }
 
   function handleSwitchDepartment(newDeptId) {
     setActiveDepartmentId(newDeptId);
-    setSelectedClinic(null);
-    setSelectedClinicDate(null);
+    setSelectedRoom(null);
+    setSelectedRoomDate(null);
     setBookingContext(null);
     setQueuePending(null);
   }
@@ -315,11 +401,12 @@ export default function App() {
   function openTab(tab) {
     if (tab === 'efficiency' && !canAccessEfficiency) return;
     if (tab === 'admin' && !canManageClinics) return;
+    if (tab === 'reception' && !canSeeReception) return;
+    if (tab === 'display' && !isCEO) return;
 
-    setDrawerOpen(false);
     setActiveTab(tab);
-    setSelectedClinic(null);
-    setSelectedClinicDate(null);
+    setSelectedRoom(null);
+    setSelectedRoomDate(null);
     setBookingContext(null);
     setQueuePending(null);
 
@@ -344,45 +431,61 @@ export default function App() {
   }
 
   function openClinicAtDate(clinic, isoDate = null) {
-    setDrawerOpen(false);
-    setSelectedClinic(clinic);
-    setSelectedClinicDate(isoDate);
+    const rId = clinic.room_id || 'unassigned';
+    const targetRoom = rooms.find((r) => r.id === rId) || {
+      id: rId,
+      name: clinic.rooms?.name || clinic.name,
+      color: clinic.rooms?.color || clinic.color || '#2563eb',
+      clinics: [clinic],
+      clinicIds: [clinic.id],
+    };
+    setSelectedRoom(targetRoom);
+    setSelectedRoomDate(isoDate);
   }
+
+  const waitingInSalaCount = todayAppointments.filter(
+    (a) => a.visit_status === 'arrived'
+  ).length;
 
   return (
     <div className="up-shell">
-      {/* BARRA SUPERIORE CON PULSANTE 3 LINEE GIALLE A SINISTRA */}
+      {/* PLANCIA SUPERIORE UNICA (ZERO BARRA LATERALE) */}
       <header className="up-topbar">
+        {/* SINISTRA: Tasto tattile U + point + Reparto */}
         <div className="up-topbar-left">
-          <button
-            type="button"
-            className={`up-hamburger-btn ${drawerOpen ? 'open' : ''}`}
-            onClick={() => setDrawerOpen((v) => !v)}
-            aria-label="Apri menu di navigazione"
-            aria-expanded={drawerOpen}
-          >
-            <span className="up-hamburger-line" />
-            <span className="up-hamburger-line" />
-            <span className="up-hamburger-line" />
-            {myAlerts.length > 0 && <span className="up-hamburger-dot" />}
-          </button>
-
-          <div
-            style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }}
-            onClick={() => openTab('home')}
-          >
-            <UpointLogo size="small" />
+          <div className="up-home-brand-wrap">
+            <button
+              type="button"
+              className={`up-tactile-u-btn ${isAwayFromHome ? 'is-away' : ''} ${
+                uPressed ? 'is-pressed' : ''
+              }`}
+              onClick={triggerTactileHome}
+              title="Torna alle Stanze"
+              aria-label="Torna alle Stanze"
+            >
+              <span className="up-tactile-u-glyph">U</span>
+            </button>
+            <button
+              type="button"
+              className="up-brand-point-btn"
+              onClick={triggerTactileHome}
+              title="Torna alle Stanze"
+            >
+              point
+            </button>
           </div>
 
           {canSwitchDept ? (
             <select
-              className="up-select"
+              className="up-select up-dept-select-compact"
               style={{ width: 'auto', padding: '5px 10px', fontSize: 12, borderRadius: 999 }}
               value={activeDepartmentId || ''}
               onChange={(e) => handleSwitchDepartment(e.target.value)}
             >
               {accessibleDepartments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
               ))}
             </select>
           ) : (
@@ -390,273 +493,242 @@ export default function App() {
           )}
         </div>
 
+        {/* CENTRO: Spie vive di stato (✓ CUP, ! Segnalazioni, Accettazione) */}
+        <div className="up-topbar-center">
+          {/* Spunta ✓: visibile solo a Infermiere Master (o CEO se attivata) */}
+          {canSeeCupBadge && (
+            <button
+              type="button"
+              className={`up-status-pill ${
+                unscheduled.length > 0 ? 'cup-pending' : 'cup-clear'
+              }`}
+              onClick={() => openTab('queue')}
+              title={
+                unscheduled.length > 0
+                  ? `${unscheduled.length} pazienti da schedulare al CUP`
+                  : 'Tutti i pazienti sono schedulati'
+              }
+            >
+              <span>✓</span>
+              {unscheduled.length > 0 && <span>{unscheduled.length}</span>}
+            </button>
+          )}
+
+          {/* Punto esclamativo !: rosso per il Medico solo se ha segnalazioni personali */}
+          {isDoctorRole && myAlerts.length > 0 && (
+            <button
+              type="button"
+              className="up-status-pill alert-red"
+              onClick={() => openTab('alerts')}
+              title={`Hai ${myAlerts.length} segnalazioni personali`}
+            >
+              <span>!</span>
+              <span>{myAlerts.length}</span>
+            </button>
+          )}
+
+          {/* Supervisione segnalazioni discreta per Primario/CEO quando non ne hanno di personali */}
+          {(isCEO || isPrimario) && myAlerts.length === 0 && supervisionAlertsCount > 0 && (
+            <button
+              type="button"
+              className="up-status-pill alert-supervision"
+              onClick={() => openTab('alerts')}
+              title="Supervisione segnalazioni medici"
+            >
+              <span>!</span>
+            </button>
+          )}
+
+          {/* Accettazione alfabetica: icona dedicata per Infermiere Master e CEO */}
+          {canSeeReception && (
+            <button
+              type="button"
+              className={`up-status-pill reception-btn ${
+                activeTab === 'reception' && !selectedRoom && !bookingContext ? 'active' : ''
+              }`}
+              onClick={() => openTab('reception')}
+              title="Accettazione pazienti in ordine alfabetico"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <polyline points="16 11 18 13 22 9" />
+              </svg>
+              <span className="desktop-tablet-only" style={{ fontSize: 12 }}>
+                Accettazione
+              </span>
+              {waitingInSalaCount > 0 && <span>({waitingInSalaCount})</span>}
+            </button>
+          )}
+        </div>
+
+        {/* DESTRA: + Prenota, Agenda, Icone Tablet/PC e Profilo */}
         <div className="up-topbar-right">
           <button
             type="button"
             className="up-btn primary"
-            style={{ padding: '7px 12px', fontSize: 13 }}
-            onClick={() => {
-              setDrawerOpen(false);
-              setBookingContext({ clinic: null, patient: null });
-            }}
+            style={{ padding: '7px 11px', fontSize: 13 }}
+            onClick={() =>
+              setBookingContext({ clinic: null, patient: null, isWalkIn: false })
+            }
           >
             + Prenota
           </button>
+
           <button
             type="button"
-            className={`up-btn ${activeTab === 'agenda' && !selectedClinic && !bookingContext ? 'primary' : 'outline'}`}
-            style={{ padding: '7px 11px', fontSize: 13 }}
+            className={`up-btn ${
+              activeTab === 'agenda' && !selectedRoom && !bookingContext ? 'primary' : 'outline'
+            }`}
+            style={{ padding: '7px 10px', fontSize: 13 }}
             onClick={() => openTab('agenda')}
           >
-            📅 Agenda
+            Agenda
+          </button>
+
+          {/* Efficientamento (Grafico con freccia in alto) — SOLO Tablet e PC */}
+          {canAccessEfficiency && (
+            <button
+              type="button"
+              className={`up-icon-btn desktop-tablet-only ${
+                activeTab === 'efficiency' && !selectedRoom && !bookingContext ? 'active' : ''
+              }`}
+              onClick={() => openTab('efficiency')}
+              title="Efficientamento & Dotazioni"
+              aria-label="Efficientamento"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="20" x2="18" y2="10" />
+                <line x1="12" y1="20" x2="12" y2="4" />
+                <line x1="6" y1="20" x2="6" y2="14" />
+                <polyline points="3 9 9 4 14 7 21 2" />
+                <polyline points="17 2 21 2 21 6" />
+              </svg>
+            </button>
+          )}
+
+          {/* Gestione Reparto (Chiave inglese e cacciavite) — SOLO Tablet e PC */}
+          {canManageClinics && (
+            <button
+              type="button"
+              className={`up-icon-btn desktop-tablet-only ${
+                activeTab === 'admin' && !selectedRoom && !bookingContext ? 'active' : ''
+              }`}
+              onClick={() => openTab('admin')}
+              title="Gestione Reparto"
+              aria-label="Gestione Reparto"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+              </svg>
+            </button>
+          )}
+
+          {/* Schermo Sala d'Attesa (Monitor) — SOLO CEO */}
+          {isCEO && (
+            <button
+              type="button"
+              className={`up-icon-btn desktop-tablet-only ${
+                activeTab === 'display' && !selectedRoom && !bookingContext ? 'active' : ''
+              }`}
+              onClick={() => openTab('display')}
+              title="Display Sala d'Attesa (Solo CEO)"
+              aria-label="Display Sala d'Attesa"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+              </svg>
+            </button>
+          )}
+
+          {/* Profilo (Omino) — Visibile su tutti i dispositivi */}
+          <button
+            type="button"
+            className={`up-icon-btn ${
+              activeTab === 'profile' && !selectedRoom && !bookingContext ? 'active' : ''
+            }`}
+            onClick={() => openTab('profile')}
+            title="Il tuo Profilo"
+            aria-label="Profilo"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
           </button>
         </div>
       </header>
 
-      {/* SFONDO OSCURATO QUANDO LA TENDINA SINISTRA È APERTA */}
-      <div
-        className={`up-drawer-backdrop ${drawerOpen ? 'open' : ''}`}
-        onClick={() => setDrawerOpen(false)}
-      />
-
-      {/* MENU A TENDINA LATERALE A SINISTRA */}
-      <aside className={`up-left-drawer ${drawerOpen ? 'open' : ''}`} aria-hidden={!drawerOpen}>
-        <div className="up-drawer-header">
-          <UpointLogo size="small" />
-          <button
-            type="button"
-            className="up-drawer-close"
-            onClick={() => setDrawerOpen(false)}
-            aria-label="Chiudi menu"
-          >
-            ✕
-          </button>
-        </div>
-
-        <div className="up-drawer-userbox">
-          <div className="up-drawer-username">{profile.full_name || profile.username}</div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-            <span className="up-badge-role">{profile.role}</span>
-            {isPrimario && !isCEO && (
-              <span
-                className="up-badge-role"
-                style={{
-                  background: 'rgba(250, 204, 21, 0.16)',
-                  color: '#facc15',
-                  borderColor: 'rgba(250, 204, 21, 0.45)',
-                }}
-              >
-                Primario
-              </span>
-            )}
-          </div>
-
-          {canSwitchDept && (
-            <label className="up-label" style={{ marginTop: 10 }}>
-              Reparto attivo
-              <select
-                className="up-select"
-                style={{ padding: '7px 10px', fontSize: 13 }}
-                value={activeDepartmentId || ''}
-                onChange={(e) => handleSwitchDepartment(e.target.value)}
-              >
-                {accessibleDepartments.map((d) => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-
-        <button
-          type="button"
-          className="up-btn primary full"
-          style={{ marginBottom: 10 }}
-          onClick={() => {
-            setDrawerOpen(false);
-            setBookingContext({ clinic: null, patient: null });
-          }}
-        >
-          + Nuova Prenotazione
-        </button>
-
-        <nav className="up-drawer-nav">
-          <button
-            type="button"
-            className={`drawer-item ${activeTab === 'home' && !selectedClinic && !bookingContext ? 'active' : ''}`}
-            onClick={() => openTab('home')}
-          >
-            <span>⊞</span>
-            <span>Home Ambulatori</span>
-          </button>
-
-          <button
-            type="button"
-            className={`drawer-item ${activeTab === 'today' ? 'active' : ''}`}
-            onClick={() => openTab('today')}
-          >
-            <span>☀</span>
-            <span>Oggi in Reparto</span>
-          </button>
-
-          <button
-            type="button"
-            className={`drawer-item ${activeTab === 'agenda' ? 'active' : ''}`}
-            onClick={() => openTab('agenda')}
-          >
-            <span>📅</span>
-            <span>Agenda Completa</span>
-          </button>
-
-          <button
-            type="button"
-            className={`drawer-item ${activeTab === 'queue' ? 'active' : ''}`}
-            onClick={() => openTab('queue')}
-          >
-            <span>✓</span>
-            <span>Da Schedulare ({unscheduled.length})</span>
-          </button>
-
-          <button
-            type="button"
-            className={`drawer-item ${activeTab === 'alerts' ? 'active' : ''}`}
-            onClick={() => openTab('alerts')}
-          >
-            <span>!</span>
-            <span>
-              Segnalazioni{myAlerts.length > 0 ? ` (${myAlerts.length})` : ''}
-            </span>
-          </button>
-
-          {canAccessEfficiency && (
-            <button
-              type="button"
-              className={`drawer-item ${activeTab === 'efficiency' ? 'active' : ''}`}
-              onClick={() => openTab('efficiency')}
-            >
-              <span>📊</span>
-              <span>Efficientamento & Dotazioni</span>
-            </button>
-          )}
-
-          {canManageClinics && (
-            <button
-              type="button"
-              className={`drawer-item ${activeTab === 'admin' ? 'active' : ''}`}
-              onClick={() => openTab('admin')}
-            >
-              <span>⚙</span>
-              <span>Gestione Reparto</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            className={`drawer-item ${activeTab === 'profile' ? 'active' : ''}`}
-            onClick={() => openTab('profile')}
-          >
-            <span>●</span>
-            <span>Profilo & Password</span>
-          </button>
-        </nav>
-
-        <div className="up-drawer-footer">
-          <button
-            type="button"
-            className="up-btn outline full"
-            style={{ borderColor: 'rgba(220, 38, 38, 0.45)', color: '#fca5a5' }}
-            onClick={handleLogout}
-          >
-            Esci da Upoint
-          </button>
-        </div>
-      </aside>
-
-      {/* CONTENUTO PRINCIPALE A SCHERMO INTERO */}
+      {/* CONTENUTO PRINCIPALE */}
       <main className="up-main">
+        {/* Rete di sicurezza silenziosa per tornare subito alle Stanze */}
+        {isAwayFromHome && (
+          <div className="up-back-strip">
+            <button
+              type="button"
+              className="up-back-rooms-btn"
+              onClick={() => openTab('home')}
+            >
+              ← Stanze
+            </button>
+          </div>
+        )}
+
         {bookingContext ? (
           <BookingFlow
             clinics={clinics}
             profile={profile}
             initialClinic={bookingContext.clinic}
             initialPatient={bookingContext.patient}
+            isWalkIn={Boolean(bookingContext.isWalkIn)}
             onCancel={() => setBookingContext(null)}
             onDone={() => {
               setBookingContext(null);
               refreshDepartmentData();
             }}
           />
-        ) : selectedClinic ? (
-          <ClinicDayView
-            clinic={selectedClinic}
+        ) : selectedRoom ? (
+          <RoomDayView
+            room={selectedRoom}
             profile={profile}
-            initialDate={selectedClinicDate}
-            onBack={() => {
-              setSelectedClinic(null);
-              setSelectedClinicDate(null);
-              refreshDepartmentData();
-              loadMyAlerts();
-            }}
-            onNewBookingInClinic={(c) => setBookingContext({ clinic: c, patient: null })}
-            onBookFollowUp={(c, appt) => setBookingContext({ clinic: c, patient: appt })}
-            onRefreshCounts={() => {
+            initialDate={selectedRoomDate}
+            onBookFollowUp={(appt) =>
+              setBookingContext({ clinic: null, patient: appt, isWalkIn: false })
+            }
+            onOpenWalkIn={(rm) =>
+              setBookingContext({
+                clinic: rm.clinics?.[0] || null,
+                patient: null,
+                isWalkIn: true,
+              })
+            }
+            onRefreshData={() => {
               refreshDepartmentData();
               loadMyAlerts();
             }}
           />
         ) : activeTab === 'home' ? (
-          <div>
-            {myAlerts.length > 0 && (
-              <div
-                className="up-card"
-                style={{ borderColor: 'rgba(220, 38, 38, 0.6)', background: 'rgba(220, 38, 38, 0.08)' }}
-              >
-                <div className="patient-header" style={{ marginBottom: 10 }}>
-                  <strong style={{ color: '#fca5a5' }}>
-                    ! Hai {myAlerts.length} {myAlerts.length === 1 ? 'segnalazione' : 'segnalazioni'} da gestire
-                  </strong>
-                </div>
-                {myAlerts.map((a) => (
-                  <div
-                    key={a.id}
-                    className="patient-header"
-                    style={{
-                      padding: '8px 0',
-                      borderTop: '1px solid rgba(255,255,255,0.08)',
-                      gap: 12,
-                    }}
-                  >
-                    <div style={{ fontSize: 14 }}>
-                      <strong>{a.alert_type}:</strong>{' '}
-                      {a.message || a.patient_name}
-                    </div>
-                    <button
-                      className="up-btn primary"
-                      style={{ padding: '6px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
-                      onClick={() => resolveAlertFromHome(a.id)}
-                    >
-                      ✓ Fatto
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <HomeGrid
-              clinics={clinics}
-              todayCounts={todayCounts}
-              isAdmin={canManageClinics}
-              onOpenClinic={(c) => openClinicAtDate(c, null)}
-              onStartBooking={(c) => setBookingContext({ clinic: c, patient: null })}
-              onOpenAdmin={() => openTab('admin')}
-            />
-          </div>
-        ) : activeTab === 'today' ? (
-          <DayOverview
-            mode="today"
-            clinics={clinics}
-            onOpenClinicAtDate={openClinicAtDate}
+          <HomeGrid
+            rooms={rooms}
+            isAdmin={canManageClinics}
+            onOpenRoom={(rm) => {
+              setSelectedRoom(rm);
+              setSelectedRoomDate(null);
+            }}
+            onOpenAdmin={() => openTab('admin')}
           />
+        ) : activeTab === 'reception' && canSeeReception ? (
+          <ReceptionView
+            clinics={clinics}
+            onOpenWalkIn={() =>
+              setBookingContext({ clinic: null, patient: null, isWalkIn: true })
+            }
+            onRefreshData={() => refreshDepartmentData()}
+          />
+        ) : activeTab === 'display' && isCEO ? (
+          <WaitingRoomDisplay rooms={rooms} clinics={clinics} />
         ) : activeTab === 'agenda' ? (
           <DayOverview
             mode="agenda"
@@ -668,7 +740,8 @@ export default function App() {
             <div className="up-card">
               <h3 style={{ margin: '0 0 4px' }}>Da schedulare ({unscheduled.length})</h3>
               <p className="up-muted">
-                Nuovi appuntamenti inseriti dai medici ancora da registrare in {activeDept?.name || 'reparto'}.
+                Nuovi appuntamenti inseriti dai medici ancora da registrare al CUP in{' '}
+                {activeDept?.name || 'reparto'}.
               </p>
             </div>
 
@@ -701,6 +774,7 @@ export default function App() {
                   {!isPendingThis ? (
                     <div style={{ display: 'flex', gap: 8 }}>
                       <button
+                        type="button"
                         className="up-btn primary"
                         style={{ flex: 1, fontSize: 13 }}
                         onClick={() => setQueuePending({ apptId: appt.id, action: 'scheduled' })}
@@ -708,24 +782,33 @@ export default function App() {
                         ✓ Segna Schedulato
                       </button>
                       <button
+                        type="button"
                         className={`up-btn ${appt.missing_impegnativa ? 'danger' : 'outline'}`}
                         style={{ fontSize: 13 }}
-                        onClick={() => setQueuePending({ apptId: appt.id, action: 'missing_impegnativa' })}
+                        onClick={() =>
+                          setQueuePending({ apptId: appt.id, action: 'missing_impegnativa' })
+                        }
                       >
                         {appt.missing_impegnativa ? 'Impegnativa mancante' : 'Manca impegnativa'}
                       </button>
                     </div>
                   ) : (
-                    <div className="up-alert error" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div
+                      className="up-alert error"
+                      style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                    >
                       <span>
                         {queuePending.action === 'scheduled'
                           ? 'Confermi di segnare questo paziente come Schedulato?'
                           : appt.missing_impegnativa
                           ? 'Segnare l’impegnativa come presente?'
-                          : `Confermi? Verrà inviato un alert al medico: "Devi fare impegnativa per ${appt.clinics?.name || 'Prestazione'} per il sig. ${appt.patient_last_name} ${appt.patient_first_name}".`}
+                          : `Confermi? Verrà inviato un alert al medico: "Devi fare impegnativa per ${
+                              appt.clinics?.name || 'Prestazione'
+                            } per il sig. ${appt.patient_last_name} ${appt.patient_first_name}".`}
                       </span>
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button
+                          type="button"
                           className="up-btn primary"
                           style={{ flex: 1, fontSize: 13 }}
                           onClick={() => confirmQueueAction(appt)}
@@ -733,6 +816,7 @@ export default function App() {
                           Conferma
                         </button>
                         <button
+                          type="button"
                           className="up-btn outline"
                           style={{ fontSize: 13 }}
                           onClick={() => setQueuePending(null)}
@@ -777,7 +861,8 @@ export default function App() {
               <strong>Reparto attivo:</strong> {activeDept?.name || 'Non assegnato'}
             </p>
             <p className="up-muted" style={{ marginBottom: 4 }}>
-              <strong>Ruolo:</strong> {profile.role} {isPrimario && !isCEO ? '• Flag Primario attivo' : ''}
+              <strong>Ruolo:</strong> {profile.role}{' '}
+              {isPrimario && !isCEO ? '• Flag Primario attivo' : ''}
             </p>
             <p className="up-muted" style={{ marginBottom: 4 }}>
               <strong>Username:</strong> {profile.username}
@@ -785,6 +870,40 @@ export default function App() {
             <p className="up-muted" style={{ marginBottom: 18 }}>
               <strong>Email:</strong> {profile.email}
             </p>
+
+            {/* Controllo CEO per mostrare/nascondere la spunta CUP ✓ nella plancia */}
+            {isCEO && (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  background: '#18181e',
+                  border: '1px solid #27272e',
+                  marginBottom: 18,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#f4f4f5' }}>
+                    Spia CUP (✓) nella barra superiore
+                  </div>
+                  <div className="up-muted" style={{ fontSize: 12 }}>
+                    Attiva solo se vuoi supportare l&apos;Infermiere Master nella schedulazione.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`up-btn ${ceoShowCupBadge ? 'success' : 'outline'}`}
+                  style={{ padding: '7px 14px', fontSize: 12 }}
+                  onClick={() => setCeoShowCupBadge((v) => !v)}
+                >
+                  {ceoShowCupBadge ? 'Attiva' : 'Nascosta'}
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handlePasswordChange} className="up-form" style={{ marginBottom: 18 }}>
               <label className="up-label">
@@ -803,7 +922,7 @@ export default function App() {
               </button>
             </form>
 
-            <button className="up-btn danger full" onClick={handleLogout}>
+            <button type="button" className="up-btn danger full" onClick={handleLogout}>
               Esci da Upoint
             </button>
           </div>
