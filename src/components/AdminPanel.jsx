@@ -93,7 +93,7 @@ export default function AdminPanel({
   const [roomColor, setRoomColor] = useState(COLORS[1]);
   const [roomMsg, setRoomMsg] = useState('');
 
-  // Prestazioni
+  // Prestazioni / Ambulatori
   const [editId, setEditId] = useState(null);
   const [name, setName] = useState('');
   const [roomId, setRoomId] = useState('');
@@ -145,7 +145,6 @@ export default function AdminPanel({
     if (tab === 'users') loadUsersAndStats();
   }, [tab, activeDepartmentId]);
 
-  // Controllo live anti-sovrapposizione stanza + orario
   const liveConflict = useMemo(() => {
     if (toMin(endTime) <= toMin(startTime)) {
       return 'L’orario di fine deve essere successivo a quello di inizio.';
@@ -294,12 +293,12 @@ export default function AdminPanel({
     if (editId) {
       const { error } = await supabase.from('clinics').update(payload).eq('id', editId);
       if (error) return setSaveErr(error.message || 'Errore durante il salvataggio.');
-      setMsg('Prestazione aggiornata.');
+      setMsg('Ambulatorio / Prestazione aggiornata.');
     } else {
       const { data, error } = await supabase.from('clinics').insert(payload).select().single();
       if (error) return setSaveErr(error.message || 'Errore durante il salvataggio.');
       savedId = data?.id;
-      setMsg('Nuova prestazione creata.');
+      setMsg('Nuovo ambulatorio / prestazione creata.');
     }
 
     if (savedId) {
@@ -399,10 +398,10 @@ export default function AdminPanel({
           </button>
         )}
         <button className={`up-btn ${tab === 'rooms' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('rooms')}>Stanze</button>
-        <button className={`up-btn ${tab === 'clinics' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('clinics')}>Prestazioni</button>
+        <button className={`up-btn ${tab === 'clinics' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('clinics')}>Ambulatori</button>
         <button className={`up-btn ${tab === 'closures' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('closures')}>Chiusure</button>
         <button className={`up-btn ${tab === 'users' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('users')}>
-          {isCEO ? 'Utenti & Extra' : 'Accessi'}
+          {isCEO ? 'Utenti & Primari' : 'Accessi & Primari'}
         </button>
         <button className={`up-btn ${tab === 'qr' ? 'primary' : 'outline'}`} style={{ flex: 1, minWidth: 90 }} onClick={() => setTab('qr')}>QR Code</button>
       </div>
@@ -472,9 +471,9 @@ export default function AdminPanel({
       {tab === 'clinics' && (
         <div>
           <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>{editId ? 'Modifica Prestazione' : `Nuova Prestazione — ${activeDeptName}`}</h3>
+            <h3 style={{ marginTop: 0 }}>{editId ? 'Modifica Ambulatorio / Prestazione' : `Nuovo Ambulatorio / Prestazione — ${activeDeptName}`}</h3>
             <form onSubmit={saveClinic} className="up-form">
-              <label className="up-label">Nome Prestazione<input className="up-input" value={name} onChange={(e) => setName(e.target.value)} required /></label>
+              <label className="up-label">Nome Ambulatorio / Prestazione<input className="up-input" value={name} onChange={(e) => setName(e.target.value)} required /></label>
 
               <label className="up-label">
                 Stanza fisica (1° colore)
@@ -484,7 +483,6 @@ export default function AdminPanel({
                 </select>
               </label>
 
-              {/* Stato occupazione live della stanza selezionata */}
               {roomId && (
                 <div style={{ padding: '8px 12px', background: '#18181d', borderRadius: 10, border: '1px solid #27272a', fontSize: 12 }}>
                   <div style={{ fontWeight: 700, color: '#e4e4e7', marginBottom: 4 }}>
@@ -504,7 +502,6 @@ export default function AdminPanel({
 
               <ColorPickerField label="Colore Attività (2° colore)" value={color} onChange={setColor} />
 
-              {/* Anteprima doppia banda */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: '#18181d', borderRadius: 10, border: '1px solid #27272a' }}>
                 <span style={{ width: 52, height: 10, borderRadius: 4, background: selectedRoomObj ? `linear-gradient(90deg, ${selectedRoomObj.color || '#2563eb'} 50%, ${color} 50%)` : color }} />
                 <span className="up-muted" style={{ fontSize: 12 }}>
@@ -548,7 +545,7 @@ export default function AdminPanel({
               )}
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={allowExtra} onChange={(e) => setAllowExtra(e.target.checked)} />Consenti Extra Slot</label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />Prestazione attiva</label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />Ambulatorio attivo</label>
 
               {liveConflict && <div className="up-alert error">{liveConflict}</div>}
               {!liveConflict && saveErr && <div className="up-alert error">{saveErr}</div>}
@@ -557,7 +554,7 @@ export default function AdminPanel({
               <div style={{ display: 'flex', gap: 8 }}>
                 {editId && <button type="button" className="up-btn outline" onClick={resetClinic}>Annulla</button>}
                 <button type="submit" className="up-btn primary" style={{ flex: 1 }} disabled={!!liveConflict}>
-                  {editId ? 'Salva modifiche' : 'Crea Prestazione'}
+                  {editId ? 'Salva modifiche' : 'Crea Ambulatorio'}
                 </button>
               </div>
             </form>
@@ -578,7 +575,7 @@ export default function AdminPanel({
                       <div className="up-muted" style={{ fontSize: 12 }}>{fmtDays(c.open_days)} • {c.start_time.slice(0, 5)}–{c.end_time.slice(0, 5)} • {c.slot_duration} min</div>
                     </div>
                   </div>
-                  {!ext && <button className="up-btn outline" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => startEditClinic(c)}>Modifica</button>}
+                  {(!ext || isCEO) && <button className="up-btn outline" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => startEditClinic(c)}>Modifica</button>}
                 </div>
               </div>
             );
@@ -589,7 +586,7 @@ export default function AdminPanel({
       {tab === 'closures' && (
         <div>
           <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>Chiudi prestazione</h3>
+            <h3 style={{ marginTop: 0 }}>Chiudi ambulatorio</h3>
             <form onSubmit={addClosure} className="up-form">
               <select className="up-select" value={closureClinicId} onChange={(e) => setClosureClinicId(e.target.value)}>
                 {clinics.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -623,15 +620,29 @@ export default function AdminPanel({
             </div>
           )}
           <div className="up-card">
-            <h3 style={{ marginTop: 0 }}>{isCEO ? `Utenti (${users.length})` : `Accessi al Reparto (${users.length})`}</h3>
+            <h3 style={{ marginTop: 0 }}>{isCEO ? `Utenti & Abilitazioni Primario (${users.length})` : `Accessi & Abilitazioni Primario (${users.length})`}</h3>
             {users.map((u) => {
               const extraList = userExtraDepts[u.id] || [];
               const otherFlag = flaggableDepts.filter((d) => d.id !== u.department_id);
+              const isPrim = Boolean(u.can_efficiency);
               return (
                 <div key={u.id} style={{ padding: '12px 0', borderBottom: '1px solid #27272a', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="patient-header">
                     <div>
                       <strong>{u.full_name || u.username}</strong>
+                      {isPrim && (
+                        <span
+                          className="tag"
+                          style={{
+                            marginLeft: 8,
+                            background: 'rgba(250, 204, 21, 0.16)',
+                            color: '#facc15',
+                            border: '1px solid rgba(250, 204, 21, 0.4)',
+                          }}
+                        >
+                          Primario
+                        </span>
+                      )}
                       <div className="up-muted" style={{ fontSize: 12 }}>{u.username} • {u.role}</div>
                     </div>
                     {isCEO && (
@@ -640,6 +651,33 @@ export default function AdminPanel({
                       </label>
                     )}
                   </div>
+
+                  {/* Flag Primario (Efficientamento & Inventario Apparecchiature) */}
+                  {u.role !== 'CEO' && (
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        fontSize: 13,
+                        fontWeight: 600,
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: isPrim ? 'rgba(250, 204, 21, 0.1)' : '#18181d',
+                        border: isPrim ? '1px solid rgba(250, 204, 21, 0.4)' : '1px solid #27272a',
+                        color: isPrim ? '#fde047' : '#d4d4d8',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isPrim}
+                        onChange={(e) => updateUser(u.id, { can_efficiency: e.target.checked })}
+                      />
+                      Flag Primario: abilita sezione Efficientamento & Inventario Apparecchiature
+                    </label>
+                  )}
+
                   {isCEO && (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                       <select className="up-select" value={u.department_id || ''} onChange={(e) => updateUser(u.id, { department_id: e.target.value || null })}>
