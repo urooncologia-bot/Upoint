@@ -6,6 +6,7 @@ import EfficiencyHeatmap from './EfficiencyHeatmap';
 import EfficiencyMatrix from './EfficiencyMatrix';
 import EfficiencyWhatIf from './EfficiencyWhatIf';
 import EfficiencyReportPrint from './EfficiencyReportPrint';
+import EfficiencyEquipmentInventory from './EfficiencyEquipmentInventory';
 
 function shiftDaysISO(daysOffset) {
   const d = new Date();
@@ -20,11 +21,11 @@ export default function EfficiencyDashboard({
   clinics = [],
   onRefreshClinics,
 }) {
-  const role = profile?.role;
-  const isAuthorized = role === 'Medico Master' || role === 'CEO';
-  const canEdit = role === 'Medico Master';
+  const isCEO = profile?.role === 'CEO';
+  const isPrimario = Boolean(profile?.can_efficiency);
+  const isAuthorized = isCEO || isPrimario;
+  const canEdit = isCEO || isPrimario;
 
-  // Controllo larghezza schermo (< 768px smartphone vs >= 768px tablet/PC)
   const [isMobileScreen, setIsMobileScreen] = useState(
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -34,7 +35,7 @@ export default function EfficiencyDashboard({
   const [startDate, setStartDate] = useState(() => shiftDaysISO(-30));
   const [endDate, setEndDate] = useState(() => shiftDaysISO(0));
 
-  // Sotto-schede plancia ('overview' | 'heatmap' | 'matrix')
+  // Sotto-schede plancia ('overview' | 'heatmap' | 'matrix' | 'inventory')
   const [subTab, setSubTab] = useState('overview');
 
   // Dati caricati dal database
@@ -46,10 +47,10 @@ export default function EfficiencyDashboard({
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  // Stato Simulatore What-If (solo Medico Master)
+  // Stato Simulatore What-If
   const [simulatedOverrides, setSimulatedOverrides] = useState({});
 
-  // Stato modale stampa Report Direzione
+  // Stato modale stampa Report
   const [reportOpen, setReportOpen] = useState(false);
 
   useEffect(() => {
@@ -142,7 +143,16 @@ export default function EfficiencyDashboard({
         : Promise.resolve({ data: [] }),
     ]);
 
-    setRoomDevices(rdData || []);
+    // Sincronizza anche eventuali dispositivi "in_servizio" assegnati direttamente a una stanza
+    const mergedMap = new Map();
+    (rdData || []).forEach((item) => mergedMap.set(`${item.room_id}_${item.device_id}`, item));
+    loadedDevices.forEach((dev) => {
+      if (dev.room_id && (dev.status || 'in_servizio') === 'in_servizio') {
+        mergedMap.set(`${dev.room_id}_${dev.id}`, { room_id: dev.room_id, device_id: dev.id });
+      }
+    });
+
+    setRoomDevices(Array.from(mergedMap.values()));
     setMatrix(matData || []);
     setLoading(false);
   }
@@ -176,13 +186,12 @@ export default function EfficiencyDashboard({
     ]
   );
 
-  // Guardia ruoli: completamente bloccato per Medici e Infermieri
   if (!isAuthorized) {
     return (
       <div className="up-card" style={{ textAlign: 'center', padding: 32 }}>
         <h3 style={{ marginTop: 0 }}>Accesso non autorizzato</h3>
         <p className="up-muted" style={{ margin: 0 }}>
-          La sezione Efficientamento è riservata esclusivamente al Referente Organizzativo di Reparto e alla Direzione.
+          La sezione Efficientamento e Inventario Apparecchiature è riservata ai Primari abilitati e al CEO.
         </p>
       </div>
     );
@@ -191,14 +200,13 @@ export default function EfficiencyDashboard({
   const { kpis, clinicMetrics, heatmap, alerts } = analytics;
   const isSimulated = canEdit && Object.keys(simulatedOverrides).length > 0;
 
-  // Vista Smartphone (< 768px): solo i 4 KPI sintetici in sola lettura + messaggio informativo
   if (isMobileScreen) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div className="up-card" style={{ borderColor: 'rgba(250, 204, 21, 0.45)' }}>
           <h3 style={{ margin: '0 0 6px' }}>Efficientamento — {departmentName}</h3>
           <p className="up-muted" style={{ fontSize: 14, lineHeight: 1.5, margin: 0 }}>
-            La sezione Efficientamento è progettata per Tablet e PC. Accedi da uno schermo più ampio per consultare i dati e ottimizzare le stanze.
+            La plancia completa (Mappa Termica, Matrice, What-If e Inventario) è ottimizzata per Tablet e PC.
           </p>
         </div>
 
@@ -235,10 +243,9 @@ export default function EfficiencyDashboard({
     );
   }
 
-  // Vista completa Tablet & PC (>= 768px)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* INTESTAZIONE PLANCIA, FILTRI TEMPORALI E REPORT DIREZIONE */}
+      {/* INTESTAZIONE PLANCIA & FILTRI TEMPORALI */}
       <div className="up-card" style={{ marginBottom: 0 }}>
         <div
           style={{
@@ -252,19 +259,19 @@ export default function EfficiencyDashboard({
         >
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 20 }}>Efficientamento — {departmentName}</h2>
+              <h2 style={{ margin: 0, fontSize: 20 }}>Efficientamento & Dotazioni — {departmentName}</h2>
               <span
                 className="tag"
                 style={{
-                  background: canEdit ? 'rgba(34, 197, 94, 0.16)' : 'rgba(148, 163, 184, 0.16)',
-                  color: canEdit ? '#86efac' : '#cbd5e1',
+                  background: 'rgba(250, 204, 21, 0.16)',
+                  color: '#facc15',
                 }}
               >
-                {canEdit ? 'Master (Lettura / Modifica)' : 'Direzione (Sola Lettura)'}
+                {isCEO ? 'CEO • Accesso Completo' : 'Primario • Gestione Reparto'}
               </span>
             </div>
             <p className="up-muted" style={{ fontSize: 13, margin: '4px 0 0' }}>
-              Analisi aggregata anonima di saturazione, overbooking, tempi di attesa e allocazione fisica delle stanze.
+              Saturazione ambulatori, allocazione fisica delle stanze, simulazione What-If e inventario apparecchiature con codici aziendali.
             </p>
           </div>
 
@@ -273,11 +280,10 @@ export default function EfficiencyDashboard({
             className="up-btn primary"
             onClick={() => setReportOpen(true)}
           >
-            Esporta Report Direzione
+            Esporta Report Stampa
           </button>
         </div>
 
-        {/* Barra filtri temporali */}
         <div
           style={{
             display: 'flex',
@@ -335,7 +341,7 @@ export default function EfficiencyDashboard({
         </div>
       </div>
 
-      {/* 4 KPI SINTETICI IN TESTATA */}
+      {/* 4 KPI SINTETICI */}
       <div
         style={{
           display: 'grid',
@@ -393,7 +399,7 @@ export default function EfficiencyDashboard({
         </div>
       </div>
 
-      {/* SIMULATORE WHAT-IF (VISIBILE SOLO AL MEDICO MASTER) */}
+      {/* SIMULATORE WHAT-IF */}
       {canEdit && (
         <EfficiencyWhatIf
           clinics={clinics}
@@ -434,12 +440,18 @@ export default function EfficiencyDashboard({
         >
           3. Matrice Prestazioni × Presidi/Device
         </button>
+        <button
+          type="button"
+          className={`up-btn ${subTab === 'inventory' ? 'primary' : 'outline'}`}
+          onClick={() => setSubTab('inventory')}
+        >
+          4. Inventario Apparecchiature & Arredi ({devices.length})
+        </button>
       </div>
 
-      {/* VISTA 1: TABELLA METRICHE PRESTAZIONI + MOTORE DI ALERT */}
+      {/* VISTA 1: SATURAZIONE & ALERT */}
       {subTab === 'overview' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Alert & Suggerimenti Automatici */}
           {alerts.length > 0 && (
             <div className="up-card" style={{ marginBottom: 0 }}>
               <h3 style={{ margin: '0 0 10px' }}>
@@ -484,7 +496,6 @@ export default function EfficiencyDashboard({
             </div>
           )}
 
-          {/* Tabella dettagliata per singola Prestazione / Percorso */}
           <div className="up-card" style={{ marginBottom: 0 }}>
             <h3 style={{ margin: '0 0 4px' }}>Dettaglio per Singola Prestazione / Percorso Interno</h3>
             <p className="up-muted" style={{ fontSize: 13, margin: '0 0 14px' }}>
@@ -578,7 +589,18 @@ export default function EfficiencyDashboard({
         />
       )}
 
-      {/* MODALE EXPORT REPORT DIREZIONE */}
+      {/* VISTA 4: INVENTARIO APPARECCHIATURE & ARREDI */}
+      {subTab === 'inventory' && (
+        <EfficiencyEquipmentInventory
+          departmentId={departmentId}
+          rooms={rooms}
+          devices={devices}
+          canEdit={canEdit}
+          onRefresh={loadEfficiencyData}
+        />
+      )}
+
+      {/* MODALE EXPORT REPORT */}
       <EfficiencyReportPrint
         isOpen={reportOpen}
         onClose={() => setReportOpen(false)}
