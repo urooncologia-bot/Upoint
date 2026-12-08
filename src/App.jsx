@@ -29,6 +29,7 @@ export default function App() {
 
   // 'home' | 'today' | 'agenda' | 'queue' | 'alerts' | 'efficiency' | 'admin' | 'profile'
   const [activeTab, setActiveTab] = useState('home');
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedClinic, setSelectedClinic] = useState(null);
   const [selectedClinicDate, setSelectedClinicDate] = useState(null);
   const [bookingContext, setBookingContext] = useState(null);
@@ -51,6 +52,7 @@ export default function App() {
         setProfile(null);
         setActiveDepartmentId(null);
         setAccessibleDepartments([]);
+        setDrawerOpen(false);
         setLoadingAuth(false);
       }
     });
@@ -59,8 +61,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    function onKeyDown(e) {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
     if (profile) {
-      const allowedEfficiency = profile.role === 'CEO' || profile.role === 'Medico Master';
+      const allowedEfficiency = profile.role === 'CEO' || Boolean(profile.can_efficiency);
       if (typeof window !== 'undefined' && window.location.pathname === '/efficientamento') {
         if (allowedEfficiency) {
           setActiveTab('efficiency');
@@ -264,6 +274,7 @@ export default function App() {
 
   async function handleLogout() {
     await supabase.auth.signOut();
+    setDrawerOpen(false);
     setSelectedClinic(null);
     setSelectedClinicDate(null);
     setBookingContext(null);
@@ -286,7 +297,9 @@ export default function App() {
   }
 
   const isCEO = profile.role === 'CEO';
-  const isAdmin = isCEO || profile.role === 'Medico Master';
+  const isPrimario = Boolean(profile.can_efficiency);
+  const canManageClinics = isCEO || profile.role === 'Medico Master';
+  const canAccessEfficiency = isCEO || isPrimario;
   const canSwitchDept = accessibleDepartments.length > 1;
   const activeDept = accessibleDepartments.find((d) => d.id === activeDepartmentId)
     || allDepartments.find((d) => d.id === activeDepartmentId);
@@ -300,9 +313,10 @@ export default function App() {
   }
 
   function openTab(tab) {
-    if (tab === 'efficiency' && !isAdmin) {
-      return;
-    }
+    if (tab === 'efficiency' && !canAccessEfficiency) return;
+    if (tab === 'admin' && !canManageClinics) return;
+
+    setDrawerOpen(false);
     setActiveTab(tab);
     setSelectedClinic(null);
     setSelectedClinicDate(null);
@@ -330,20 +344,40 @@ export default function App() {
   }
 
   function openClinicAtDate(clinic, isoDate = null) {
+    setDrawerOpen(false);
     setSelectedClinic(clinic);
     setSelectedClinicDate(isoDate);
   }
 
   return (
     <div className="up-shell">
-      {/* BARRA IN ALTO MOBILE */}
+      {/* BARRA SUPERIORE CON PULSANTE 3 LINEE GIALLE A SINISTRA */}
       <header className="up-topbar">
-        <div className="up-topbar-title">
-          <UpointLogo size="small" />
+        <div className="up-topbar-left">
+          <button
+            type="button"
+            className={`up-hamburger-btn ${drawerOpen ? 'open' : ''}`}
+            onClick={() => setDrawerOpen((v) => !v)}
+            aria-label="Apri menu di navigazione"
+            aria-expanded={drawerOpen}
+          >
+            <span className="up-hamburger-line" />
+            <span className="up-hamburger-line" />
+            <span className="up-hamburger-line" />
+            {myAlerts.length > 0 && <span className="up-hamburger-dot" />}
+          </button>
+
+          <div
+            style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+            onClick={() => openTab('home')}
+          >
+            <UpointLogo size="small" />
+          </div>
+
           {canSwitchDept ? (
             <select
               className="up-select"
-              style={{ width: 'auto', padding: '4px 8px', fontSize: 12, borderRadius: 999 }}
+              style={{ width: 'auto', padding: '5px 10px', fontSize: 12, borderRadius: 999 }}
               value={activeDepartmentId || ''}
               onChange={(e) => handleSwitchDepartment(e.target.value)}
             >
@@ -355,24 +389,190 @@ export default function App() {
             <span className="up-badge-role">{activeDept?.name || profile.role}</span>
           )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+
+        <div className="up-topbar-right">
           <button
+            type="button"
+            className="up-btn primary"
+            style={{ padding: '7px 12px', fontSize: 13 }}
+            onClick={() => {
+              setDrawerOpen(false);
+              setBookingContext({ clinic: null, patient: null });
+            }}
+          >
+            + Prenota
+          </button>
+          <button
+            type="button"
             className={`up-btn ${activeTab === 'agenda' && !selectedClinic && !bookingContext ? 'primary' : 'outline'}`}
-            style={{ padding: '6px 10px', fontSize: 13 }}
+            style={{ padding: '7px 11px', fontSize: 13 }}
             onClick={() => openTab('agenda')}
           >
             📅 Agenda
           </button>
-          <button
-            className="up-btn outline"
-            style={{ padding: '6px 10px', fontSize: 13 }}
-            onClick={handleLogout}
-          >
-            Esci
-          </button>
         </div>
       </header>
 
+      {/* SFONDO OSCURATO QUANDO LA TENDINA SINISTRA È APERTA */}
+      <div
+        className={`up-drawer-backdrop ${drawerOpen ? 'open' : ''}`}
+        onClick={() => setDrawerOpen(false)}
+      />
+
+      {/* MENU A TENDINA LATERALE A SINISTRA */}
+      <aside className={`up-left-drawer ${drawerOpen ? 'open' : ''}`} aria-hidden={!drawerOpen}>
+        <div className="up-drawer-header">
+          <UpointLogo size="small" />
+          <button
+            type="button"
+            className="up-drawer-close"
+            onClick={() => setDrawerOpen(false)}
+            aria-label="Chiudi menu"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="up-drawer-userbox">
+          <div className="up-drawer-username">{profile.full_name || profile.username}</div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+            <span className="up-badge-role">{profile.role}</span>
+            {isPrimario && !isCEO && (
+              <span
+                className="up-badge-role"
+                style={{
+                  background: 'rgba(250, 204, 21, 0.16)',
+                  color: '#facc15',
+                  borderColor: 'rgba(250, 204, 21, 0.45)',
+                }}
+              >
+                Primario
+              </span>
+            )}
+          </div>
+
+          {canSwitchDept && (
+            <label className="up-label" style={{ marginTop: 10 }}>
+              Reparto attivo
+              <select
+                className="up-select"
+                style={{ padding: '7px 10px', fontSize: 13 }}
+                value={activeDepartmentId || ''}
+                onChange={(e) => handleSwitchDepartment(e.target.value)}
+              >
+                {accessibleDepartments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="up-btn primary full"
+          style={{ marginBottom: 10 }}
+          onClick={() => {
+            setDrawerOpen(false);
+            setBookingContext({ clinic: null, patient: null });
+          }}
+        >
+          + Nuova Prenotazione
+        </button>
+
+        <nav className="up-drawer-nav">
+          <button
+            type="button"
+            className={`drawer-item ${activeTab === 'home' && !selectedClinic && !bookingContext ? 'active' : ''}`}
+            onClick={() => openTab('home')}
+          >
+            <span>⊞</span>
+            <span>Home Ambulatori</span>
+          </button>
+
+          <button
+            type="button"
+            className={`drawer-item ${activeTab === 'today' ? 'active' : ''}`}
+            onClick={() => openTab('today')}
+          >
+            <span>☀</span>
+            <span>Oggi in Reparto</span>
+          </button>
+
+          <button
+            type="button"
+            className={`drawer-item ${activeTab === 'agenda' ? 'active' : ''}`}
+            onClick={() => openTab('agenda')}
+          >
+            <span>📅</span>
+            <span>Agenda Completa</span>
+          </button>
+
+          <button
+            type="button"
+            className={`drawer-item ${activeTab === 'queue' ? 'active' : ''}`}
+            onClick={() => openTab('queue')}
+          >
+            <span>✓</span>
+            <span>Da Schedulare ({unscheduled.length})</span>
+          </button>
+
+          <button
+            type="button"
+            className={`drawer-item ${activeTab === 'alerts' ? 'active' : ''}`}
+            onClick={() => openTab('alerts')}
+          >
+            <span>!</span>
+            <span>
+              Segnalazioni{myAlerts.length > 0 ? ` (${myAlerts.length})` : ''}
+            </span>
+          </button>
+
+          {canAccessEfficiency && (
+            <button
+              type="button"
+              className={`drawer-item ${activeTab === 'efficiency' ? 'active' : ''}`}
+              onClick={() => openTab('efficiency')}
+            >
+              <span>📊</span>
+              <span>Efficientamento & Dotazioni</span>
+            </button>
+          )}
+
+          {canManageClinics && (
+            <button
+              type="button"
+              className={`drawer-item ${activeTab === 'admin' ? 'active' : ''}`}
+              onClick={() => openTab('admin')}
+            >
+              <span>⚙</span>
+              <span>Gestione Reparto</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`drawer-item ${activeTab === 'profile' ? 'active' : ''}`}
+            onClick={() => openTab('profile')}
+          >
+            <span>●</span>
+            <span>Profilo & Password</span>
+          </button>
+        </nav>
+
+        <div className="up-drawer-footer">
+          <button
+            type="button"
+            className="up-btn outline full"
+            style={{ borderColor: 'rgba(220, 38, 38, 0.45)', color: '#fca5a5' }}
+            onClick={handleLogout}
+          >
+            Esci da Upoint
+          </button>
+        </div>
+      </aside>
+
+      {/* CONTENUTO PRINCIPALE A SCHERMO INTERO */}
       <main className="up-main">
         {bookingContext ? (
           <BookingFlow
@@ -445,7 +645,7 @@ export default function App() {
             <HomeGrid
               clinics={clinics}
               todayCounts={todayCounts}
-              isAdmin={isAdmin}
+              isAdmin={canManageClinics}
               onOpenClinic={(c) => openClinicAtDate(c, null)}
               onStartBooking={(c) => setBookingContext({ clinic: c, patient: null })}
               onOpenAdmin={() => openTab('admin')}
@@ -548,7 +748,7 @@ export default function App() {
           </div>
         ) : activeTab === 'alerts' ? (
           <AlertsView profile={profile} onRefreshCount={loadMyAlerts} />
-        ) : activeTab === 'efficiency' && isAdmin ? (
+        ) : activeTab === 'efficiency' && canAccessEfficiency ? (
           <EfficiencyDashboard
             profile={profile}
             departmentId={activeDepartmentId}
@@ -556,7 +756,7 @@ export default function App() {
             clinics={clinics}
             onRefreshClinics={() => refreshDepartmentData()}
           />
-        ) : activeTab === 'admin' && isAdmin ? (
+        ) : activeTab === 'admin' && canManageClinics ? (
           <AdminPanel
             clinics={clinics}
             profile={profile}
@@ -577,7 +777,7 @@ export default function App() {
               <strong>Reparto attivo:</strong> {activeDept?.name || 'Non assegnato'}
             </p>
             <p className="up-muted" style={{ marginBottom: 4 }}>
-              <strong>Ruolo:</strong> {profile.role}
+              <strong>Ruolo:</strong> {profile.role} {isPrimario && !isCEO ? '• Flag Primario attivo' : ''}
             </p>
             <p className="up-muted" style={{ marginBottom: 4 }}>
               <strong>Username:</strong> {profile.username}
@@ -609,122 +809,6 @@ export default function App() {
           </div>
         )}
       </main>
-
-      {/* NAVIGAZIONE: barra in basso su smartphone, sidebar a sinistra su PC */}
-      <nav className="up-bottom-nav">
-        <div className="desktop-only sidebar-brand">
-          <UpointLogo size="small" />
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span className="up-badge-role">{profile.role}</span>
-            {!canSwitchDept && activeDept && (
-              <span className="up-muted" style={{ fontSize: 12 }}>{activeDept.name}</span>
-            )}
-          </div>
-          <span className="sidebar-user">{profile.full_name || profile.username}</span>
-
-          {canSwitchDept && (
-            <label className="up-label" style={{ marginTop: 6 }}>
-              Reparto attivo
-              <select
-                className="up-select"
-                style={{ padding: '7px 10px', fontSize: 13 }}
-                value={activeDepartmentId || ''}
-                onChange={(e) => handleSwitchDepartment(e.target.value)}
-              >
-                {accessibleDepartments.map((d) => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-
-        <button
-          className="desktop-only up-btn primary full"
-          style={{ marginBottom: 10 }}
-          onClick={() => setBookingContext({ clinic: null, patient: null })}
-        >
-          + Nuova Prenotazione
-        </button>
-
-        <button
-          className={`nav-item ${activeTab === 'home' && !selectedClinic && !bookingContext ? 'active' : ''}`}
-          onClick={() => openTab('home')}
-        >
-          <span>⊞</span>
-          <span>Home</span>
-        </button>
-
-        <button
-          className={`nav-item ${activeTab === 'today' ? 'active' : ''}`}
-          onClick={() => openTab('today')}
-        >
-          <span>☀</span>
-          <span>Oggi</span>
-        </button>
-
-        <button
-          className={`nav-item desktop-only ${activeTab === 'agenda' ? 'active' : ''}`}
-          onClick={() => openTab('agenda')}
-        >
-          <span>📅</span>
-          <span>Agenda</span>
-        </button>
-
-        <button
-          className={`nav-item ${activeTab === 'queue' ? 'active' : ''}`}
-          onClick={() => openTab('queue')}
-        >
-          <span>✓</span>
-          <span>Coda ({unscheduled.length})</span>
-        </button>
-
-        <button
-          className={`nav-item ${activeTab === 'alerts' ? 'active' : ''}`}
-          onClick={() => openTab('alerts')}
-        >
-          <span>!</span>
-          <span>
-            Alert{myAlerts.length > 0 ? ` (${myAlerts.length})` : ''}
-          </span>
-        </button>
-
-        {isAdmin && (
-          <button
-            className={`nav-item ${activeTab === 'efficiency' ? 'active' : ''}`}
-            onClick={() => openTab('efficiency')}
-          >
-            <span>📊</span>
-            <span>Efficientamento</span>
-          </button>
-        )}
-
-        {isAdmin && (
-          <button
-            className={`nav-item ${activeTab === 'admin' ? 'active' : ''}`}
-            onClick={() => openTab('admin')}
-          >
-            <span>⚙</span>
-            <span>Gestione</span>
-          </button>
-        )}
-
-        <button
-          className={`nav-item desktop-only ${activeTab === 'profile' ? 'active' : ''}`}
-          onClick={() => openTab('profile')}
-        >
-          <span>●</span>
-          <span>Profilo</span>
-        </button>
-
-        <button
-          className="desktop-only up-btn outline full"
-          style={{ marginTop: 'auto', borderColor: 'rgba(220, 38, 38, 0.45)', color: '#fca5a5' }}
-          onClick={handleLogout}
-        >
-          Esci da Upoint
-        </button>
-      </nav>
     </div>
   );
 }
