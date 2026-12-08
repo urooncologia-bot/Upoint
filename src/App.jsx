@@ -17,7 +17,8 @@ export default function App() {
   const [loadingAuth, setLoadingAuth] = useState(true);
 
   // Stato Multi-Reparto
-  const [departments, setDepartments] = useState([]);
+  const [allDepartments, setAllDepartments] = useState([]);
+  const [accessibleDepartments, setAccessibleDepartments] = useState([]);
   const [activeDepartmentId, setActiveDepartmentId] = useState(null);
 
   const [clinics, setClinics] = useState([]);
@@ -48,6 +49,7 @@ export default function App() {
       else {
         setProfile(null);
         setActiveDepartmentId(null);
+        setAccessibleDepartments([]);
         setLoadingAuth(false);
       }
     });
@@ -80,32 +82,69 @@ export default function App() {
   }
 
   async function loadDepartments(currentProfile = profile) {
-    const { data } = await supabase
-      .from('departments')
-      .select('*')
-      .eq('active', true)
-      .order('name', { ascending: true });
+    if (!currentProfile) return;
 
-    const list = data || [];
-    setDepartments(list);
+    const [{ data: deptsData }, { data: extraAccess }] = await Promise.all([
+      supabase
+        .from('departments')
+        .select('*')
+        .eq('active', true)
+        .order('name', { ascending: true }),
+      supabase
+        .from('profile_departments')
+        .select('department_id')
+        .eq('profile_id', currentProfile.id),
+    ]);
 
-    if (!activeDepartmentId) {
-      if (currentProfile?.department_id) {
+    const allList = deptsData || [];
+    setAllDepartments(allList);
+
+    let allowed = [];
+    if (currentProfile.role === 'CEO') {
+      allowed = allList;
+    } else {
+      const allowedIds = new Set();
+      if (currentProfile.department_id) allowedIds.add(currentProfile.department_id);
+      (extraAccess || []).forEach((row) => allowedIds.add(row.department_id));
+      allowed = allList.filter((d) => allowedIds.has(d.id));
+    }
+
+    setAccessibleDepartments(allowed);
+
+    const stillValid = allowed.some((d) => d.id === activeDepartmentId);
+    if (!activeDepartmentId || !stillValid) {
+      if (currentProfile.department_id && allowed.some((d) => d.id === currentProfile.department_id)) {
         setActiveDepartmentId(currentProfile.department_id);
-      } else if (list.length > 0) {
-        setActiveDepartmentId(list[0].id);
+      } else if (allowed.length > 0) {
+        setActiveDepartmentId(allowed[0].id);
       }
     }
   }
 
   async function refreshDepartmentData(deptId = activeDepartmentId) {
     if (!deptId) return;
-    const { data: clinicsData } = await supabase
+
+    // 1. Cerca eventuali prestazioni condivise con questo reparto
+    const { data: sharedRows } = await supabase
+      .from('clinic_departments')
+      .select('clinic_id')
+      .eq('department_id', deptId);
+
+    const sharedIds = (sharedRows || []).map((r) => r.clinic_id);
+
+    // 2. Carica le prestazioni del reparto + quelle condivise (con il colore stanza)
+    let query = supabase
       .from('clinics')
-      .select('*')
-      .eq('department_id', deptId)
+      .select('*, rooms(name, color)')
       .order('grid_position', { ascending: true });
 
+    if (sharedIds.length > 0) {
+      query = query.or(`department_id.eq.${deptId},id.in.(${sharedIds.join(',')})`);
+    } else {
+      query = query.eq('department_id', deptId);
+    }
+
+    const { data: clinicsData } = await query;
     const deptClinics = clinicsData || [];
     setClinics(deptClinics);
 
@@ -237,7 +276,9 @@ export default function App() {
 
   const isCEO = profile.role === 'CEO';
   const isAdmin = isCEO || profile.role === 'Medico Master';
-  const activeDept = departments.find((d) => d.id === activeDepartmentId);
+  const canSwitchDept = accessibleDepartments.length > 1;
+  const activeDept = accessibleDepartments.find((d) => d.id === activeDepartmentId)
+    || allDepartments.find((d) => d.id === activeDepartmentId);
 
   function handleSwitchDepartment(newDeptId) {
     setActiveDepartmentId(newDeptId);
@@ -276,14 +317,14 @@ export default function App() {
       <header className="up-topbar">
         <div className="up-topbar-title">
           <UpointLogo size="small" />
-          {isCEO && departments.length > 0 ? (
+          {canSwitchDept ? (
             <select
               className="up-select"
               style={{ width: 'auto', padding: '4px 8px', fontSize: 12, borderRadius: 999 }}
               value={activeDepartmentId || ''}
               onChange={(e) => handleSwitchDepartment(e.target.value)}
             >
-              {departments.map((d) => (
+              {accessibleDepartments.map((d) => (
                 <option key={d.id} value={d.id}>{d.name}</option>
               ))}
             </select>
@@ -488,7 +529,8 @@ export default function App() {
           <AdminPanel
             clinics={clinics}
             profile={profile}
-            departments={departments}
+            departments={allDepartments}
+            accessibleDepartments={accessibleDepartments}
             activeDepartmentId={activeDepartmentId}
             onSelectDepartment={handleSwitchDepartment}
             onRefreshDepartments={() => loadDepartments(profile)}
@@ -501,7 +543,7 @@ export default function App() {
               <strong>Nome:</strong> {profile.full_name}
             </p>
             <p className="up-muted" style={{ marginBottom: 4 }}>
-              <strong>Reparto:</strong> {activeDept?.name || 'Non assegnato'}
+              <strong>Reparto attivo:</strong> {activeDept?.name || 'Non assegnato'}
             </p>
             <p className="up-muted" style={{ marginBottom: 4 }}>
               <strong>Ruolo:</strong> {profile.role}
@@ -543,13 +585,13 @@ export default function App() {
           <UpointLogo size="small" />
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <span className="up-badge-role">{profile.role}</span>
-            {!isCEO && activeDept && (
+            {!canSwitchDept && activeDept && (
               <span className="up-muted" style={{ fontSize: 12 }}>{activeDept.name}</span>
             )}
           </div>
           <span className="sidebar-user">{profile.full_name || profile.username}</span>
 
-          {isCEO && departments.length > 0 && (
+          {canSwitchDept && (
             <label className="up-label" style={{ marginTop: 6 }}>
               Reparto attivo
               <select
@@ -558,7 +600,7 @@ export default function App() {
                 value={activeDepartmentId || ''}
                 onChange={(e) => handleSwitchDepartment(e.target.value)}
               >
-                {departments.map((d) => (
+                {accessibleDepartments.map((d) => (
                   <option key={d.id} value={d.id}>{d.name}</option>
                 ))}
               </select>
