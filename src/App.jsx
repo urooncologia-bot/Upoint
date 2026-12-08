@@ -9,6 +9,7 @@ import ClinicDayView from './components/ClinicDayView';
 import AdminPanel from './components/AdminPanel';
 import AlertsView from './components/AlertsView';
 import DayOverview from './components/DayOverview';
+import EfficiencyDashboard from './components/efficiency/EfficiencyDashboard';
 import './styles/upoint.css';
 
 export default function App() {
@@ -26,7 +27,7 @@ export default function App() {
   const [unscheduled, setUnscheduled] = useState([]);
   const [myAlerts, setMyAlerts] = useState([]);
 
-  // 'home' | 'today' | 'agenda' | 'queue' | 'alerts' | 'admin' | 'profile'
+  // 'home' | 'today' | 'agenda' | 'queue' | 'alerts' | 'efficiency' | 'admin' | 'profile'
   const [activeTab, setActiveTab] = useState('home');
   const [selectedClinic, setSelectedClinic] = useState(null);
   const [selectedClinicDate, setSelectedClinicDate] = useState(null);
@@ -59,6 +60,15 @@ export default function App() {
 
   useEffect(() => {
     if (profile) {
+      const allowedEfficiency = profile.role === 'CEO' || profile.role === 'Medico Master';
+      if (typeof window !== 'undefined' && window.location.pathname === '/efficientamento') {
+        if (allowedEfficiency) {
+          setActiveTab('efficiency');
+        } else {
+          window.history.replaceState({}, '', '/');
+          setActiveTab('home');
+        }
+      }
       loadDepartments(profile);
       loadMyAlerts();
     }
@@ -124,7 +134,6 @@ export default function App() {
   async function refreshDepartmentData(deptId = activeDepartmentId) {
     if (!deptId) return;
 
-    // 1. Cerca eventuali prestazioni condivise con questo reparto
     const { data: sharedRows } = await supabase
       .from('clinic_departments')
       .select('clinic_id')
@@ -132,7 +141,6 @@ export default function App() {
 
     const sharedIds = (sharedRows || []).map((r) => r.clinic_id);
 
-    // 2. Carica le prestazioni del reparto + quelle condivise (con il colore stanza)
     let query = supabase
       .from('clinics')
       .select('*, rooms(name, color)')
@@ -260,6 +268,9 @@ export default function App() {
     setSelectedClinicDate(null);
     setBookingContext(null);
     setActiveTab('home');
+    if (typeof window !== 'undefined' && window.location.pathname === '/efficientamento') {
+      window.history.replaceState({}, '', '/');
+    }
   }
 
   if (loadingAuth) {
@@ -289,11 +300,23 @@ export default function App() {
   }
 
   function openTab(tab) {
+    if (tab === 'efficiency' && !isAdmin) {
+      return;
+    }
     setActiveTab(tab);
     setSelectedClinic(null);
     setSelectedClinicDate(null);
     setBookingContext(null);
     setQueuePending(null);
+
+    if (typeof window !== 'undefined') {
+      if (tab === 'efficiency') {
+        window.history.replaceState({}, '', '/efficientamento');
+      } else if (window.location.pathname === '/efficientamento') {
+        window.history.replaceState({}, '', '/');
+      }
+    }
+
     if (tab === 'home') {
       refreshDepartmentData();
       loadMyAlerts();
@@ -525,6 +548,14 @@ export default function App() {
           </div>
         ) : activeTab === 'alerts' ? (
           <AlertsView profile={profile} onRefreshCount={loadMyAlerts} />
+        ) : activeTab === 'efficiency' && isAdmin ? (
+          <EfficiencyDashboard
+            profile={profile}
+            departmentId={activeDepartmentId}
+            departmentName={activeDept?.name || 'Reparto'}
+            clinics={clinics}
+            onRefreshClinics={() => refreshDepartmentData()}
+          />
         ) : activeTab === 'admin' && isAdmin ? (
           <AdminPanel
             clinics={clinics}
@@ -657,6 +688,16 @@ export default function App() {
             Alert{myAlerts.length > 0 ? ` (${myAlerts.length})` : ''}
           </span>
         </button>
+
+        {isAdmin && (
+          <button
+            className={`nav-item ${activeTab === 'efficiency' ? 'active' : ''}`}
+            onClick={() => openTab('efficiency')}
+          >
+            <span>📊</span>
+            <span>Efficientamento</span>
+          </button>
+        )}
 
         {isAdmin && (
           <button
