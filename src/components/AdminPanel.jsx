@@ -17,10 +17,13 @@ const COLORS = [
   '#6366f1', '#4f46e5', '#475569', '#64748b', '#78716c', '#a16207',
 ];
 
-const ALL_ROLES = ['CEO', 'Medico Master', 'Medico', 'Infermiere Master', 'Infermiere'];
+const ALL_ROLES = ['Admin', 'Medico Master', 'Medico', 'Infermiere Master', 'Infermiere'];
 const DOCTOR_ROLES = ['Medico', 'Medico Master'];
 const NURSE_ROLES = ['Infermiere', 'Infermiere Master'];
-const APP_URL = 'https://upoint-urooncologia.vercel.app/';
+const APP_URL = 'https://upoint-zeta.vercel.app/';
+
+const normalizeRole = (r) => (r === 'CEO' ? 'Admin' : r);
+const isAdminRole = (r) => r === 'Admin' || r === 'CEO';
 
 const toMin = (t) => {
   if (!t) return 0;
@@ -78,27 +81,25 @@ export default function AdminPanel({
   onRefreshDepartments,
   onRefreshClinics,
 }) {
-  const isCEO = profile?.role === 'CEO';
-  const isPrimario = Boolean(profile?.can_efficiency) && !isCEO;
+  const isAdmin = isAdminRole(profile?.role);
+  const isPrimario = Boolean(profile?.can_efficiency) && !isAdmin;
   const isMedicoMaster = profile?.role === 'Medico Master';
   const isInfermiereMaster = profile?.role === 'Infermiere Master';
   const isCoordinator =
     Boolean(profile?.is_coordinator) && NURSE_ROLES.includes(profile?.role);
 
-  // Chi può gestire Stanze, Ambulatori e Chiusure
-  const canManageStructure = isCEO || isPrimario || isMedicoMaster;
+  const canManageStructure = isAdmin || isPrimario || isMedicoMaster;
 
-  // Ruoli che questo utente può creare
   const creatableRoles = useMemo(() => {
-    if (isCEO) return ['Medico', 'Medico Master', 'Infermiere', 'Infermiere Master', 'CEO'];
+    if (isAdmin) return ['Medico', 'Medico Master', 'Infermiere', 'Infermiere Master', 'Admin'];
     if (isPrimario) return ['Medico', 'Medico Master', 'Infermiere', 'Infermiere Master'];
     if (isCoordinator) return ['Infermiere', 'Infermiere Master'];
     if (isMedicoMaster) return ['Medico', 'Infermiere'];
     if (isInfermiereMaster) return ['Infermiere'];
     return [];
-  }, [isCEO, isPrimario, isCoordinator, isMedicoMaster, isInfermiereMaster]);
+  }, [isAdmin, isPrimario, isCoordinator, isMedicoMaster, isInfermiereMaster]);
 
-  const defaultTab = isCEO
+  const defaultTab = isAdmin
     ? 'departments'
     : canManageStructure
     ? 'rooms'
@@ -107,11 +108,12 @@ export default function AdminPanel({
   const [tab, setTab] = useState(defaultTab);
   const [copied, setCopied] = useState(false);
 
-  // Reparti (solo CEO)
+  // Reparti (solo Admin)
   const [deptHospital, setDeptHospital] = useState('AOM');
   const [deptSite, setDeptSite] = useState('');
   const [deptName, setDeptName] = useState('');
   const [deptMsg, setDeptMsg] = useState('');
+  const [deptErr, setDeptErr] = useState('');
 
   // Stanze
   const [rooms, setRooms] = useState([]);
@@ -147,6 +149,19 @@ export default function AdminPanel({
   const [users, setUsers] = useState([]);
   const [userExtraDepts, setUserExtraDepts] = useState({});
   const [extraStats, setExtraStats] = useState([]);
+
+  // Modifiche in bozza sui profili (richiedono clic su "Salva / Conferma")
+  const [userDrafts, setUserDrafts] = useState({});
+  const [userExtraDrafts, setUserExtraDrafts] = useState({});
+  const [savingUserId, setSavingUserId] = useState(null);
+
+  // Modifica dati anagrafici / account utente esistente
+  const [editingUserId, setEditingUserId] = useState(null);
+  const [editFullName, setEditFullName] = useState('');
+  const [editUsername, setEditUsername] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [userEditMsg, setUserEditMsg] = useState('');
+  const [userEditErr, setUserEditErr] = useState('');
 
   // Creazione nuovo utente
   const [newFullName, setNewFullName] = useState('');
@@ -214,8 +229,9 @@ export default function AdminPanel({
 
   async function createDepartment(e) {
     e.preventDefault();
-    if (!isCEO) return;
+    if (!isAdmin) return;
     setDeptMsg('');
+    setDeptErr('');
     const fullName = `${deptName.trim()} — ${deptSite.trim()} (${deptHospital.trim()})`;
     const { data, error } = await supabase
       .from('departments')
@@ -229,12 +245,55 @@ export default function AdminPanel({
       .select()
       .single();
 
-    if (error) return setDeptMsg('Esiste già un reparto con questi dati.');
+    if (error) return setDeptErr('Esiste già un reparto con questi dati o errore di salvataggio.');
     setDeptName('');
     setDeptSite('');
     setDeptMsg(`Reparto "${fullName}" creato.`);
     if (onRefreshDepartments) await onRefreshDepartments();
     if (data && onSelectDepartment) onSelectDepartment(data.id);
+  }
+
+  async function deleteDepartment(dept) {
+    if (!isAdmin || !dept?.id) return;
+    setDeptMsg('');
+    setDeptErr('');
+    const ok = window.confirm(
+      `Eliminare definitivamente il reparto "${dept.name}" insieme alle stanze e agli ambulatori collegati?`
+    );
+    if (!ok) return;
+
+    const { data: deptClinics } = await supabase
+      .from('clinics')
+      .select('id')
+      .eq('department_id', dept.id);
+    const clinicIds = (deptClinics || []).map((c) => c.id);
+
+    if (clinicIds.length > 0) {
+      await supabase.from('clinic_closures').delete().in('clinic_id', clinicIds);
+      await supabase.from('clinic_departments').delete().in('clinic_id', clinicIds);
+    }
+
+    await supabase.from('clinic_departments').delete().eq('department_id', dept.id);
+    await supabase.from('profile_departments').delete().eq('department_id', dept.id);
+    await supabase.from('profiles').update({ department_id: null }).eq('department_id', dept.id);
+    await supabase.from('clinics').delete().eq('department_id', dept.id);
+    await supabase.from('rooms').delete().eq('department_id', dept.id);
+
+    const { error } = await supabase.from('departments').delete().eq('id', dept.id);
+    if (error) {
+      setDeptErr(error.message || 'Impossibile eliminare il reparto (verifica eventuali appuntamenti storici collegati).');
+      return;
+    }
+
+    setDeptMsg(`Reparto "${dept.name}" eliminato.`);
+    if (onRefreshDepartments) await onRefreshDepartments();
+    if (onRefreshClinics) await onRefreshClinics();
+    if (activeDepartmentId === dept.id) {
+      const remaining = departments.filter((d) => d.id !== dept.id);
+      if (remaining.length > 0 && onSelectDepartment) {
+        onSelectDepartment(remaining[0].id);
+      }
+    }
   }
 
   async function loadRooms() {
@@ -286,10 +345,20 @@ export default function AdminPanel({
     onRefreshClinics();
   }
 
-  async function deleteRoom(id) {
-    if (!canManageStructure) return;
-    if (!window.confirm('Eliminare questa stanza?')) return;
-    await supabase.from('rooms').delete().eq('id', id);
+  async function deleteRoom(room) {
+    if (!canManageStructure || !room?.id) return;
+    const ok = window.confirm(
+      `Eliminare definitivamente la stanza "${room.name}"? Gli eventuali ambulatori collegati resteranno attivi senza stanza assegnata.`
+    );
+    if (!ok) return;
+
+    await supabase.from('clinics').update({ room_id: null }).eq('room_id', room.id);
+    const { error } = await supabase.from('rooms').delete().eq('id', room.id);
+    if (error) {
+      setRoomMsg(`Errore eliminazione stanza: ${error.message}`);
+      return;
+    }
+    setRoomMsg(`Stanza "${room.name}" eliminata.`);
     loadRooms();
     onRefreshClinics();
   }
@@ -374,6 +443,33 @@ export default function AdminPanel({
     loadClinicShares();
   }
 
+  async function deleteClinic(c) {
+    if (!isAdmin || !c?.id) return;
+    setMsg('');
+    setSaveErr('');
+    const ok = window.confirm(
+      `Eliminare definitivamente l'ambulatorio "${c.name}" e le relative chiusure programmate?`
+    );
+    if (!ok) return;
+
+    await supabase.from('clinic_closures').delete().eq('clinic_id', c.id);
+    await supabase.from('clinic_departments').delete().eq('clinic_id', c.id);
+    const { error } = await supabase.from('clinics').delete().eq('id', c.id);
+
+    if (error) {
+      setSaveErr(
+        error.message ||
+          'Impossibile eliminare l’ambulatorio (se ha già appuntamenti storici, puoi disattivarlo togliendo la spunta "Ambulatorio attivo").'
+      );
+      return;
+    }
+
+    if (editId === c.id) resetClinic();
+    setMsg(`Ambulatorio "${c.name}" eliminato.`);
+    onRefreshClinics();
+    loadClinicShares();
+  }
+
   async function loadClosures() {
     const ids = clinics.map((c) => c.id);
     if (!ids.length) return setClosures([]);
@@ -404,34 +500,38 @@ export default function AdminPanel({
     const [{ data: profs }, { data: acc }, { data: ext }] = await Promise.all([
       supabase.from('profiles').select('*').order('full_name'),
       supabase.from('profile_departments').select('profile_id, department_id'),
-      isCEO
+      isAdmin
         ? supabase.from('appointments').select('created_by').eq('is_extra_slot', true)
         : Promise.resolve({ data: [] }),
     ]);
 
-    const allProfs = profs || [];
+    const allProfs = (profs || []).map((u) => ({
+      ...u,
+      role: normalizeRole(u.role),
+    }));
     const map = {};
     (acc || []).forEach((r) => {
       map[r.profile_id] = [...(map[r.profile_id] || []), r.department_id];
     });
     setUserExtraDepts(map);
+    setUserDrafts({});
+    setUserExtraDrafts({});
 
-    // Il CEO vede tutti; gli altri vedono gli utenti del reparto attivo (o dei reparti accessibili)
-    if (isCEO) {
+    if (isAdmin) {
       setUsers(allProfs);
     } else {
       const allowedDeptIds = new Set(accessibleDepartments.map((d) => d.id));
       if (activeDepartmentId) allowedDeptIds.add(activeDepartmentId);
 
       const filtered = allProfs.filter((u) => {
-        if (u.role === 'CEO') return false;
+        if (isAdminRole(u.role)) return false;
         const uDepts = [u.department_id, ...(map[u.id] || [])].filter(Boolean);
         return uDepts.some((dId) => allowedDeptIds.has(dId));
       });
       setUsers(filtered);
     }
 
-    if (isCEO) {
+    if (isAdmin) {
       const cnt = {};
       (ext || []).forEach((r) => {
         if (r.created_by) cnt[r.created_by] = (cnt[r.created_by] || 0) + 1;
@@ -445,6 +545,43 @@ export default function AdminPanel({
           .sort((a, b) => b.count - a.count)
       );
     }
+  }
+
+  function startEditUserDetails(u) {
+    setEditingUserId(u.id);
+    setEditFullName(u.full_name || '');
+    setEditUsername(u.username || '');
+    setEditEmail(u.email || '');
+    setUserEditMsg('');
+    setUserEditErr('');
+  }
+
+  async function saveUserDetails(e, targetUser) {
+    e.preventDefault();
+    setUserEditMsg('');
+    setUserEditErr('');
+
+    const payload = {
+      full_name: editFullName.trim(),
+      username: editUsername.trim(),
+      email: editEmail.trim() || null,
+    };
+
+    const { error } = await supabase
+      .from('profiles')
+      .update(payload)
+      .eq('id', targetUser.id);
+
+    if (error) {
+      setUserEditErr(error.message || 'Errore durante il salvataggio dei dati utente.');
+      return;
+    }
+
+    setUsers((prev) =>
+      prev.map((item) => (item.id === targetUser.id ? { ...item, ...payload } : item))
+    );
+    setEditingUserId(null);
+    setUserEditMsg(`Dati di "${payload.full_name || payload.username}" salvati e confermati.`);
   }
 
   async function handleCreateUser(e) {
@@ -461,7 +598,7 @@ export default function AdminPanel({
     const cleanUsername = newUsername.trim().toLowerCase().replace(/\s+/g, '.');
     const cleanEmail =
       newEmail.trim().toLowerCase() || `${cleanUsername}@upoint.local`;
-    const targetDept = isCEO
+    const targetDept = isAdmin
       ? newUserDeptId || activeDepartmentId || null
       : activeDepartmentId || profile.department_id || null;
 
@@ -540,7 +677,9 @@ export default function AdminPanel({
       setNewEmail('');
       setNewUserPassword('');
       setNewUserRole(creatableRoles[0] || 'Infermiere');
-      setUserCreateMsg(`Utente "${cleanFullName}" (${newUserRole}) creato con successo.`);
+      setUserCreateMsg(
+        `Profilo "${cleanFullName}" (${newUserRole}) creato e salvato. Se su Supabase è attiva la conferma email, l'operatore riceverà il link oppure puoi confermarlo da Authentication > Users.`
+      );
       await loadUsersAndStats();
     } catch (err) {
       setUserCreateErr(err?.message || 'Errore imprevisto durante la creazione.');
@@ -549,10 +688,9 @@ export default function AdminPanel({
     }
   }
 
-  // Verifica quali ruoli l'operatore corrente può assegnare a un utente esistente
   function getEditableRolesForTarget(targetUser) {
-    if (isCEO) return ALL_ROLES;
-    if (targetUser.role === 'CEO' || targetUser.can_efficiency) return null;
+    if (isAdmin) return ALL_ROLES;
+    if (isAdminRole(targetUser.role) || targetUser.can_efficiency) return null;
 
     if (isPrimario) {
       if (DOCTOR_ROLES.includes(targetUser.role)) return DOCTOR_ROLES;
@@ -565,65 +703,134 @@ export default function AdminPanel({
       return null;
     }
 
-    // Medico Master e Infermiere Master NON possono dare promozioni
     return null;
   }
 
-  async function updateUser(targetUser, updates) {
+  function stageUserUpdate(targetUser, updates) {
+    setUserEditMsg('');
+    setUserEditErr('');
+    const currentMerged = { ...targetUser, ...(userDrafts[targetUser.id] || {}) };
     const cleanUpdates = { ...updates };
 
-    // Solo il CEO può modificare il Flag Primario
-    if ('can_efficiency' in cleanUpdates && !isCEO) {
+    if ('can_efficiency' in cleanUpdates && !isAdmin) {
       delete cleanUpdates.can_efficiency;
     }
 
-    // Solo CEO o Primario possono modificare il Flag Coordinatore (e solo su infermieri)
     if ('is_coordinator' in cleanUpdates) {
-      const nextRole = cleanUpdates.role || targetUser.role;
-      if ((!isCEO && !isPrimario) || !NURSE_ROLES.includes(nextRole)) {
+      const nextRole = cleanUpdates.role || currentMerged.role;
+      if ((!isAdmin && !isPrimario) || !NURSE_ROLES.includes(nextRole)) {
         cleanUpdates.is_coordinator = false;
       }
     }
 
-    // Se un utente cambia ruolo e non è più infermiere, azzera il flag Coordinatore
     if ('role' in cleanUpdates && !NURSE_ROLES.includes(cleanUpdates.role)) {
       cleanUpdates.is_coordinator = false;
     }
 
     if (Object.keys(cleanUpdates).length === 0) return;
 
-    await supabase.from('profiles').update(cleanUpdates).eq('id', targetUser.id);
-    setUsers((prev) =>
-      prev.map((u) => (u.id === targetUser.id ? { ...u, ...cleanUpdates } : u))
-    );
+    setUserDrafts((prev) => ({
+      ...prev,
+      [targetUser.id]: {
+        ...(prev[targetUser.id] || {}),
+        ...cleanUpdates,
+      },
+    }));
   }
 
-  async function toggleUserExtraDept(uid, deptId) {
-    const has = (userExtraDepts[uid] || []).includes(deptId);
-    if (has) {
-      await supabase
-        .from('profile_departments')
-        .delete()
-        .eq('profile_id', uid)
-        .eq('department_id', deptId);
-      setUserExtraDepts((p) => ({
-        ...p,
-        [uid]: (p[uid] || []).filter((id) => id !== deptId),
-      }));
-    } else {
-      await supabase
-        .from('profile_departments')
-        .insert({ profile_id: uid, department_id: deptId });
-      setUserExtraDepts((p) => ({
-        ...p,
-        [uid]: [...(p[uid] || []), deptId],
-      }));
+  function stageUserExtraDept(uid, deptId) {
+    setUserEditMsg('');
+    setUserEditErr('');
+    const baseList = userExtraDrafts[uid] ?? (userExtraDepts[uid] || []);
+    const has = baseList.includes(deptId);
+    const nextList = has
+      ? baseList.filter((id) => id !== deptId)
+      : [...baseList, deptId];
+
+    setUserExtraDrafts((prev) => ({
+      ...prev,
+      [uid]: nextList,
+    }));
+  }
+
+  function discardUserDraft(uid) {
+    setUserDrafts((prev) => {
+      const copy = { ...prev };
+      delete copy[uid];
+      return copy;
+    });
+    setUserExtraDrafts((prev) => {
+      const copy = { ...prev };
+      delete copy[uid];
+      return copy;
+    });
+  }
+
+  async function confirmUserProfileSave(targetUser) {
+    const uid = targetUser.id;
+    const draftFields = userDrafts[uid];
+    const draftExtras = userExtraDrafts[uid];
+
+    if (!draftFields && !draftExtras) return;
+
+    setSavingUserId(uid);
+    setUserEditMsg('');
+    setUserEditErr('');
+
+    try {
+      if (draftFields && Object.keys(draftFields).length > 0) {
+        const { error } = await supabase
+          .from('profiles')
+          .update(draftFields)
+          .eq('id', uid);
+
+        if (error) {
+          setUserEditErr(error.message || 'Errore durante la conferma del profilo.');
+          setSavingUserId(null);
+          return;
+        }
+
+        setUsers((prev) =>
+          prev.map((u) => (u.id === uid ? { ...u, ...draftFields } : u))
+        );
+      }
+
+      if (draftExtras) {
+        await supabase
+          .from('profile_departments')
+          .delete()
+          .eq('profile_id', uid);
+
+        if (draftExtras.length > 0) {
+          const { error: extraErr } = await supabase
+            .from('profile_departments')
+            .insert(draftExtras.map((dId) => ({ profile_id: uid, department_id: dId })));
+
+          if (extraErr) {
+            setUserEditErr(extraErr.message || 'Errore nel salvataggio dei reparti aggiuntivi.');
+            setSavingUserId(null);
+            return;
+          }
+        }
+
+        setUserExtraDepts((prev) => ({
+          ...prev,
+          [uid]: draftExtras,
+        }));
+      }
+
+      discardUserDraft(uid);
+      setUserEditMsg(
+        `Modifiche profilo di "${targetUser.full_name || targetUser.username}" confermate e salvate.`
+      );
+    } finally {
+      setSavingUserId(null);
     }
   }
 
   const roomMap = Object.fromEntries(rooms.map((r) => [r.id, r]));
   const deptMap = Object.fromEntries(departments.map((d) => [d.id, d.name]));
-  const flaggableDepts = isCEO ? departments : accessibleDepartments;
+  const flaggableDepts = isAdmin ? departments : accessibleDepartments;
   const otherDepts = departments.filter((d) => d.id !== activeDepartmentId);
   const activeDeptName = deptMap[activeDepartmentId] || 'Reparto';
   const selectedRoomObj = roomMap[roomId] || null;
@@ -633,7 +840,7 @@ export default function AdminPanel({
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
-        {isCEO && (
+        {isAdmin && (
           <button
             type="button"
             className={`up-btn ${tab === 'departments' ? 'primary' : 'outline'}`}
@@ -677,7 +884,7 @@ export default function AdminPanel({
           style={{ flex: 1, minWidth: 110 }}
           onClick={() => setTab('users')}
         >
-          {isCEO ? 'Utenti & Ruoli' : 'Personale & Accessi'}
+          {isAdmin ? 'Utenti & Ruoli' : 'Personale & Accessi'}
         </button>
         <button
           type="button"
@@ -689,7 +896,7 @@ export default function AdminPanel({
         </button>
       </div>
 
-      {tab === 'departments' && isCEO && (
+      {tab === 'departments' && isAdmin && (
         <div>
           <div className="up-card">
             <h3 style={{ marginTop: 0 }}>Nuovo Ospedale / Plesso / Reparto</h3>
@@ -723,6 +930,7 @@ export default function AdminPanel({
                   required
                 />
               </label>
+              {deptErr && <div className="up-alert error">{deptErr}</div>}
               {deptMsg && <div className="up-alert success">{deptMsg}</div>}
               <button type="submit" className="up-btn primary full">
                 Crea Reparto
@@ -735,7 +943,7 @@ export default function AdminPanel({
               <div
                 key={d.id}
                 className="patient-header"
-                style={{ padding: '10px 0', borderTop: '1px solid #27272a' }}
+                style={{ padding: '10px 0', borderTop: '1px solid #27272a', gap: 8 }}
               >
                 <div>
                   <strong>{d.name}</strong>
@@ -745,16 +953,26 @@ export default function AdminPanel({
                     </span>
                   )}
                 </div>
-                {d.id !== activeDepartmentId && (
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {d.id !== activeDepartmentId && (
+                    <button
+                      type="button"
+                      className="up-btn outline"
+                      style={{ padding: '5px 10px', fontSize: 12 }}
+                      onClick={() => onSelectDepartment?.(d.id)}
+                    >
+                      Apri
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="up-btn outline"
-                    style={{ padding: '5px 10px', fontSize: 12 }}
-                    onClick={() => onSelectDepartment?.(d.id)}
+                    style={{ padding: '5px 10px', fontSize: 12, color: '#fca5a5', borderColor: 'rgba(248,113,113,0.4)' }}
+                    onClick={() => deleteDepartment(d)}
                   >
-                    Apri
+                    Elimina
                   </button>
-                )}
+                </div>
               </div>
             ))}
           </div>
@@ -845,8 +1063,8 @@ export default function AdminPanel({
                   <button
                     type="button"
                     className="up-btn outline"
-                    style={{ padding: '5px 10px', fontSize: 12, color: '#fca5a5' }}
-                    onClick={() => deleteRoom(r.id)}
+                    style={{ padding: '5px 10px', fontSize: 12, color: '#fca5a5', borderColor: 'rgba(248,113,113,0.4)' }}
+                    onClick={() => deleteRoom(r)}
                   >
                     Elimina
                   </button>
@@ -1142,16 +1360,33 @@ export default function AdminPanel({
                       </div>
                     </div>
                   </div>
-                  {(!ext || isCEO) && (
-                    <button
-                      type="button"
-                      className="up-btn outline"
-                      style={{ padding: '6px 10px', fontSize: 12 }}
-                      onClick={() => startEditClinic(c)}
-                    >
-                      Modifica
-                    </button>
-                  )}
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {(!ext || isAdmin) && (
+                      <button
+                        type="button"
+                        className="up-btn outline"
+                        style={{ padding: '6px 10px', fontSize: 12 }}
+                        onClick={() => startEditClinic(c)}
+                      >
+                        Modifica
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className="up-btn outline"
+                        style={{
+                          padding: '6px 10px',
+                          fontSize: 12,
+                          color: '#fca5a5',
+                          borderColor: 'rgba(248,113,113,0.4)',
+                        }}
+                        onClick={() => deleteClinic(c)}
+                      >
+                        Elimina
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -1221,7 +1456,7 @@ export default function AdminPanel({
 
       {tab === 'users' && (
         <div>
-          {isCEO && (
+          {isAdmin && (
             <div className="up-card">
               <h3 style={{ marginTop: 0 }}>Extra Slot</h3>
               {extraStats.length === 0 ? (
@@ -1241,7 +1476,6 @@ export default function AdminPanel({
             </div>
           )}
 
-          {/* INSERIMENTO NUOVO UTENTE (secondo i ruoli consentiti al proprio livello) */}
           {creatableRoles.length > 0 && (
             <div className="up-card" style={{ borderColor: 'rgba(250, 204, 21, 0.35)' }}>
               <h3 style={{ marginTop: 0 }}>Inserisci Nuovo Operatore — {activeDeptName}</h3>
@@ -1271,13 +1505,14 @@ export default function AdminPanel({
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <label className="up-label">
-                    Email (opzionale)
+                    Email *
                     <input
                       type="email"
                       className="up-input"
                       placeholder="es. mario.rossi@ospedale.it"
                       value={newEmail}
                       onChange={(e) => setNewEmail(e.target.value)}
+                      required
                     />
                   </label>
                   <label className="up-label">
@@ -1296,7 +1531,7 @@ export default function AdminPanel({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: isCEO ? '1fr 1fr' : '1fr',
+                    gridTemplateColumns: isAdmin ? '1fr 1fr' : '1fr',
                     gap: 10,
                   }}
                 >
@@ -1315,7 +1550,7 @@ export default function AdminPanel({
                     </select>
                   </label>
 
-                  {isCEO && (
+                  {isAdmin && (
                     <label className="up-label">
                       Reparto assegnato
                       <select
@@ -1338,16 +1573,15 @@ export default function AdminPanel({
                 {userCreateMsg && <div className="up-alert success">{userCreateMsg}</div>}
 
                 <button type="submit" className="up-btn primary full" disabled={creatingUser}>
-                  {creatingUser ? 'Creazione in corso...' : '+ Crea Account Operatore'}
+                  {creatingUser ? 'Salvataggio profilo in corso...' : '✓ Salva e Conferma Nuovo Profilo'}
                 </button>
               </form>
             </div>
           )}
 
-          {/* ELENCO OPERATORI E PROMOZIONI */}
           <div className="up-card">
             <h3 style={{ marginTop: 0 }}>
-              {isCEO
+              {isAdmin
                 ? `Utenti, Ruoli & Flag (${users.length})`
                 : isPrimario
                 ? `Personale & Promozioni Master / Coordinatore (${users.length})`
@@ -1356,22 +1590,41 @@ export default function AdminPanel({
                 : `Personale del Reparto (${users.length})`}
             </h3>
 
+            {userEditErr && <div className="up-alert error" style={{ marginBottom: 10 }}>{userEditErr}</div>}
+            {userEditMsg && <div className="up-alert success" style={{ marginBottom: 10 }}>{userEditMsg}</div>}
+
             {users.map((u) => {
-              const extraList = userExtraDepts[u.id] || [];
-              const otherFlag = flaggableDepts.filter((d) => d.id !== u.department_id);
-              const isTargetPrimario = Boolean(u.can_efficiency);
+              const draft = userDrafts[u.id] || {};
+              const effectiveUser = { ...u, ...draft };
+              const extraList = userExtraDrafts[u.id] ?? (userExtraDepts[u.id] || []);
+              const hasUnsavedChanges =
+                Boolean(userDrafts[u.id] && Object.keys(userDrafts[u.id]).length > 0) ||
+                Boolean(userExtraDrafts[u.id]);
+
+              const otherFlag = flaggableDepts.filter((d) => d.id !== effectiveUser.department_id);
+              const isTargetPrimario = Boolean(effectiveUser.can_efficiency);
               const isTargetCoordinator =
-                Boolean(u.is_coordinator) && NURSE_ROLES.includes(u.role);
-              const editableRoles = getEditableRolesForTarget(u);
+                Boolean(effectiveUser.is_coordinator) && NURSE_ROLES.includes(effectiveUser.role);
+              const editableRoles = getEditableRolesForTarget(effectiveUser);
               const canToggleCoordinator =
-                (isCEO || isPrimario) && NURSE_ROLES.includes(u.role);
+                (isAdmin || isPrimario) && NURSE_ROLES.includes(effectiveUser.role);
+              const canEditProfileData =
+                isAdmin ||
+                isPrimario ||
+                u.id === profile.id;
+              const isEditingThis = editingUserId === u.id;
 
               return (
                 <div
                   key={u.id}
                   style={{
-                    padding: '12px 0',
-                    borderBottom: '1px solid #27272a',
+                    padding: '12px',
+                    marginBottom: 8,
+                    borderRadius: 12,
+                    background: hasUnsavedChanges ? 'rgba(250, 204, 21, 0.05)' : 'transparent',
+                    border: hasUnsavedChanges
+                      ? '1px solid rgba(250, 204, 21, 0.45)'
+                      : '1px solid #27272a',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 8,
@@ -1379,7 +1632,7 @@ export default function AdminPanel({
                 >
                   <div className="patient-header">
                     <div>
-                      <strong>{u.full_name || u.username}</strong>
+                      <strong>{effectiveUser.full_name || effectiveUser.username}</strong>
                       {isTargetPrimario && (
                         <span
                           className="tag"
@@ -1406,25 +1659,108 @@ export default function AdminPanel({
                           Coordinatore
                         </span>
                       )}
+                      {hasUnsavedChanges && (
+                        <span
+                          className="tag"
+                          style={{
+                            marginLeft: 8,
+                            background: 'rgba(249, 115, 22, 0.2)',
+                            color: '#fdba74',
+                            border: '1px solid rgba(249, 115, 22, 0.45)',
+                          }}
+                        >
+                          Da confermare
+                        </span>
+                      )}
                       <div className="up-muted" style={{ fontSize: 12 }}>
-                        {u.username} • {u.role}
+                        {effectiveUser.username} • {normalizeRole(effectiveUser.role)}
+                        {effectiveUser.email ? ` • ${effectiveUser.email}` : ''}
                       </div>
                     </div>
 
-                    {isCEO && (
-                      <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <input
-                          type="checkbox"
-                          checked={!!u.active}
-                          onChange={(e) => updateUser(u, { active: e.target.checked })}
-                        />
-                        Attivo
-                      </label>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      {canEditProfileData && (
+                        <button
+                          type="button"
+                          className="up-btn outline"
+                          style={{ padding: '5px 10px', fontSize: 12 }}
+                          onClick={() =>
+                            isEditingThis ? setEditingUserId(null) : startEditUserDetails(effectiveUser)
+                          }
+                        >
+                          {isEditingThis ? 'Chiudi' : 'Modifica dati'}
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <input
+                            type="checkbox"
+                            checked={!!effectiveUser.active}
+                            onChange={(e) => stageUserUpdate(u, { active: e.target.checked })}
+                          />
+                          Attivo
+                        </label>
+                      )}
+                    </div>
                   </div>
 
-                  {/* FLAG PRIMARIO: VISIBILE E MODIFICABILE SOLO DAL CEO */}
-                  {isCEO && u.role !== 'CEO' && (
+                  {isEditingThis && (
+                    <form
+                      onSubmit={(e) => saveUserDetails(e, u)}
+                      className="up-form"
+                      style={{
+                        padding: 10,
+                        borderRadius: 10,
+                        background: '#18181d',
+                        border: '1px solid #27272a',
+                      }}
+                    >
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                        <label className="up-label">
+                          Nome e Cognome
+                          <input
+                            className="up-input"
+                            value={editFullName}
+                            onChange={(e) => setEditFullName(e.target.value)}
+                            required
+                          />
+                        </label>
+                        <label className="up-label">
+                          Username
+                          <input
+                            className="up-input"
+                            value={editUsername}
+                            onChange={(e) => setEditUsername(e.target.value)}
+                            required
+                          />
+                        </label>
+                      </div>
+                      <label className="up-label">
+                        Email
+                        <input
+                          type="email"
+                          className="up-input"
+                          value={editEmail}
+                          onChange={(e) => setEditEmail(e.target.value)}
+                        />
+                      </label>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button type="submit" className="up-btn primary" style={{ padding: '6px 12px', fontSize: 12 }}>
+                          ✓ Salva e Conferma dati
+                        </button>
+                        <button
+                          type="button"
+                          className="up-btn outline"
+                          style={{ padding: '6px 12px', fontSize: 12 }}
+                          onClick={() => setEditingUserId(null)}
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {isAdmin && !isAdminRole(effectiveUser.role) && (
                     <label
                       style={{
                         display: 'flex',
@@ -1445,13 +1781,12 @@ export default function AdminPanel({
                       <input
                         type="checkbox"
                         checked={isTargetPrimario}
-                        onChange={(e) => updateUser(u, { can_efficiency: e.target.checked })}
+                        onChange={(e) => stageUserUpdate(u, { can_efficiency: e.target.checked })}
                       />
-                      Flag Primario (solo CEO): abilita Efficientamento &amp; Promozioni Master
+                      Flag Primario (solo Admin): abilita Efficientamento &amp; Promozioni Master
                     </label>
                   )}
 
-                  {/* FLAG COORDINATORE: METTIBILE DA CEO E DA PRIMARIO SU UN INFERMIERE */}
                   {canToggleCoordinator && (
                     <label
                       style={{
@@ -1473,20 +1808,19 @@ export default function AdminPanel({
                       <input
                         type="checkbox"
                         checked={isTargetCoordinator}
-                        onChange={(e) => updateUser(u, { is_coordinator: e.target.checked })}
+                        onChange={(e) => stageUserUpdate(u, { is_coordinator: e.target.checked })}
                       />
                       Flag Coordinatore: abilita inserimento infermieri e autenticazione Infermieri Master
                     </label>
                   )}
 
-                  {/* PROMOZIONI / RUOLO (CEO = tutti, Primario = Master medici/infermieri, Coordinatore = Infermieri Master, Master = nessuna promozione) */}
-                  {isCEO ? (
+                  {isAdmin ? (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                       <select
                         className="up-select"
-                        value={u.department_id || ''}
+                        value={effectiveUser.department_id || ''}
                         onChange={(e) =>
-                          updateUser(u, { department_id: e.target.value || null })
+                          stageUserUpdate(u, { department_id: e.target.value || null })
                         }
                       >
                         <option value="">— Reparto —</option>
@@ -1498,8 +1832,8 @@ export default function AdminPanel({
                       </select>
                       <select
                         className="up-select"
-                        value={u.role || 'Medico'}
-                        onChange={(e) => updateUser(u, { role: e.target.value })}
+                        value={normalizeRole(effectiveUser.role) || 'Medico'}
+                        onChange={(e) => stageUserUpdate(u, { role: e.target.value })}
                       >
                         {ALL_ROLES.map((r) => (
                           <option key={r} value={r}>
@@ -1516,8 +1850,8 @@ export default function AdminPanel({
                       <select
                         className="up-select"
                         style={{ flex: 1 }}
-                        value={u.role}
-                        onChange={(e) => updateUser(u, { role: e.target.value })}
+                        value={effectiveUser.role}
+                        onChange={(e) => stageUserUpdate(u, { role: e.target.value })}
                       >
                         {editableRoles.map((r) => (
                           <option key={r} value={r}>
@@ -1528,7 +1862,7 @@ export default function AdminPanel({
                     </div>
                   ) : null}
 
-                  {(isCEO || isPrimario) && otherFlag.length > 0 && u.role !== 'CEO' && (
+                  {(isAdmin || isPrimario) && otherFlag.length > 0 && !isAdminRole(effectiveUser.role) && (
                     <div
                       style={{
                         background: '#18181d',
@@ -1557,12 +1891,37 @@ export default function AdminPanel({
                             <input
                               type="checkbox"
                               checked={extraList.includes(d.id)}
-                              onChange={() => toggleUserExtraDept(u.id, d.id)}
+                              onChange={() => stageUserExtraDept(u.id, d.id)}
                             />
                             {d.name}
                           </label>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {hasUnsavedChanges && (
+                    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                      <button
+                        type="button"
+                        className="up-btn primary"
+                        style={{ flex: 1, padding: '8px 12px', fontSize: 13 }}
+                        disabled={savingUserId === u.id}
+                        onClick={() => confirmUserProfileSave(u)}
+                      >
+                        {savingUserId === u.id
+                          ? 'Conferma in corso...'
+                          : '✓ Salva / Conferma modifiche profilo'}
+                      </button>
+                      <button
+                        type="button"
+                        className="up-btn outline"
+                        style={{ padding: '8px 12px', fontSize: 13 }}
+                        disabled={savingUserId === u.id}
+                        onClick={() => discardUserDraft(u.id)}
+                      >
+                        Annulla
+                      </button>
                     </div>
                   )}
                 </div>
