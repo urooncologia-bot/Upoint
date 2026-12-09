@@ -410,13 +410,28 @@ export default function App() {
 
       if (nextVal && appt.created_by) {
         const clinicName = appt.clinics?.name || 'Prestazione';
+        const patientFullName = `${appt.patient_last_name} ${appt.patient_first_name}`;
+        const alertMsg = `Devi fare impegnativa per ${clinicName} per il sig. ${patientFullName} (visita del ${formatDateIT(appt.appointment_date)})`;
+
         await supabase.from('alerts').insert({
           sender_id: profile.id,
           recipient_id: appt.created_by,
-          patient_name: `${appt.patient_last_name} ${appt.patient_first_name}`,
+          patient_name: patientFullName,
           alert_type: 'Impegnativa mancante',
-          message: `Devi fare impegnativa per ${clinicName} per il sig. ${appt.patient_last_name} ${appt.patient_first_name} (visita del ${formatDateIT(appt.appointment_date)})`,
+          message: alertMsg,
         });
+
+        supabase.functions
+          .invoke('send-alert-email', {
+            body: {
+              recipient_id: appt.created_by,
+              patient_name: patientFullName,
+              alert_type: 'Impegnativa mancante',
+              message: alertMsg,
+            },
+          })
+          .catch(() => {});
+
         loadMyAlerts();
       }
     }
@@ -471,7 +486,6 @@ export default function App() {
     ['Infermiere', 'Infermiere Master'].includes(profile.role);
   const isDoctorRole = ['CEO', 'Admin', 'Medico Master', 'Medico'].includes(profile.role);
 
-  // Importazione CSV riservata esclusivamente agli utenti Master (Admin/CEO, Medico Master, Infermiere Master)
   const canImportCsv = ['CEO', 'Admin', 'Medico Master', 'Infermiere Master'].includes(profile.role);
 
   const canManageClinics =
@@ -619,7 +633,6 @@ export default function App() {
 
         {/* CENTRO: Spie vive di stato (✓ CUP, ! Segnalazioni, Accettazione) */}
         <div className="up-topbar-center">
-          {/* Spunta ✓: visibile solo a Infermiere Master (o CEO se attivata) */}
           {canSeeCupBadge && (
             <button
               type="button"
@@ -638,7 +651,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Punto esclamativo !: rosso per il Medico solo se ha segnalazioni personali */}
           {isDoctorRole && myAlerts.length > 0 && (
             <button
               type="button"
@@ -651,7 +663,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Supervisione segnalazioni discreta per Primario/CEO quando non ne hanno di personali */}
           {(isCEO || isPrimario) && myAlerts.length === 0 && supervisionAlertsCount > 0 && (
             <button
               type="button"
@@ -663,7 +674,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Accettazione alfabetica: icona dedicata per Infermiere Master e CEO */}
           {canSeeReception && (
             <button
               type="button"
@@ -686,7 +696,7 @@ export default function App() {
           )}
         </div>
 
-        {/* DESTRA: Cerca Paziente, + Prenota, Agenda, Importa CSV (solo Master), Icone Tablet/PC e Profilo */}
+        {/* DESTRA: Cerca Paziente, + Prenota, Agenda, Importa CSV, Icone Tablet/PC e Profilo */}
         <div className="up-topbar-right">
           <button
             type="button"
@@ -750,7 +760,6 @@ export default function App() {
             <span>Agenda</span>
           </button>
 
-          {/* Importa CSV da vecchio gestionale — SOLO Utenti Master (PC/Tablet) */}
           {canImportCsv && (
             <button
               type="button"
@@ -758,7 +767,7 @@ export default function App() {
                 activeTab === 'import_csv' && !selectedRoom && !bookingContext ? 'active' : ''
               }`}
               onClick={() => openTab('import_csv')}
-              title="Importa Agenda da CSV (Solo Master)"
+              title="Importa / Esporta Agenda CSV (Solo Master)"
               aria-label="Importa Agenda CSV"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -769,7 +778,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Efficientamento (Grafico con freccia in alto) — SOLO Tablet e PC */}
           {canAccessEfficiency && (
             <button
               type="button"
@@ -790,7 +798,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Gestione Reparto (Chiave inglese e cacciavite) — SOLO Tablet e PC */}
           {canManageClinics && (
             <button
               type="button"
@@ -807,7 +814,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Schermo Sala d'Attesa (Monitor) — SOLO CEO */}
           {isCEO && (
             <button
               type="button"
@@ -826,7 +832,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Profilo (Omino) — Visibile su tutti i dispositivi */}
           <button
             type="button"
             className={`up-icon-btn ${
@@ -846,7 +851,6 @@ export default function App() {
 
       {/* CONTENUTO PRINCIPALE */}
       <main className="up-main">
-        {/* Rete di sicurezza silenziosa per tornare subito alle Stanze */}
         {isAwayFromHome && (
           <div className="up-back-strip">
             <button
@@ -1108,7 +1112,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Controllo CEO per mostrare/nascondere la spunta CUP ✓ nella plancia */}
             {isCEO && (
               <div
                 style={{
