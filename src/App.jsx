@@ -13,6 +13,7 @@ import AdminPanel from './components/AdminPanel';
 import AlertsView from './components/AlertsView';
 import DayOverview from './components/DayOverview';
 import AgendaCsvImport from './components/AgendaCsvImport';
+import PatientSearchModal from './components/PatientSearchModal';
 import EfficiencyDashboard from './components/efficiency/EfficiencyDashboard';
 import './styles/upoint.css';
 
@@ -37,10 +38,18 @@ export default function App() {
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [selectedRoomDate, setSelectedRoomDate] = useState(null);
   const [bookingContext, setBookingContext] = useState(null);
+  const [showPatientSearch, setShowPatientSearch] = useState(false);
 
   // Toggle riservato al CEO per attivare/nascondere la spunta CUP ✓ nella plancia
   const [ceoShowCupBadge, setCeoShowCupBadge] = useState(false);
   const [uPressed, setUPressed] = useState(false);
+
+  const [notifPermission, setNotifPermission] = useState(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
+  const [notifMsg, setNotifMsg] = useState('');
 
   const [queuePending, setQueuePending] = useState(null);
   const [newPassword, setNewPassword] = useState('');
@@ -113,6 +122,91 @@ export default function App() {
       supabase.removeChannel(channel);
     };
   }, [profile, activeDepartmentId, clinics.length]);
+
+  // Ascolto in tempo reale delle segnalazioni personali + notifica sul dispositivo
+  useEffect(() => {
+    if (!profile) return;
+
+    const alertChannel = supabase
+      .channel(`alerts-live-${profile.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'alerts',
+          filter: `recipient_id=eq.${profile.id}`,
+        },
+        (payload) => {
+          loadMyAlerts();
+          const newAlert = payload.new;
+          triggerDeviceAlertNotification(
+            newAlert?.alert_type || 'Segnalazione Upoint',
+            newAlert?.message || 'Hai ricevuto una nuova segnalazione.'
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(alertChannel);
+    };
+  }, [profile]);
+
+  async function triggerDeviceAlertNotification(title, body) {
+    triggerHapticTap(30);
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.showNotification(`Upoint — ${title}`, {
+          body,
+          icon: '/icon.svg',
+          badge: '/icon.svg',
+          vibrate: [180, 80, 180],
+        });
+        return;
+      }
+    } catch {
+      // Fallback su Notification standard
+    }
+
+    try {
+      new Notification(`Upoint — ${title}`, { body, icon: '/icon.svg' });
+    } catch {
+      // Ignora se bloccato
+    }
+  }
+
+  async function handleEnableDeviceNotifications() {
+    setNotifMsg('');
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotifMsg(
+        'Su iPhone/iPad devi prima aggiungere Upoint alla schermata Home da Safari e aprirla dalla sua icona.'
+      );
+      return;
+    }
+
+    try {
+      const permission = await Notification.requestPermission();
+      setNotifPermission(permission);
+      if (permission === 'granted') {
+        setNotifMsg('Notifiche attivate su questo dispositivo!');
+        await triggerDeviceAlertNotification(
+          'Notifiche attive',
+          'Riceverai qui gli avvisi di impegnative mancanti e segnalazioni.'
+        );
+      } else {
+        setNotifMsg(
+          'Permesso notifiche non concesso. Puoi abilitarlo dalle Impostazioni del telefono > Upoint.'
+        );
+      }
+    } catch {
+      setNotifMsg('Impossibile attivare le notifiche su questo browser.');
+    }
+  }
 
   async function loadProfile(userId) {
     setLoadingAuth(true);
@@ -467,6 +561,18 @@ export default function App() {
 
   return (
     <div className="up-shell">
+      {showPatientSearch && (
+        <PatientSearchModal
+          clinics={clinics}
+          onClose={() => setShowPatientSearch(false)}
+          onOpenClinicAtDate={openClinicAtDate}
+          onBookFollowUp={(appt) =>
+            setBookingContext({ clinic: null, patient: appt, isWalkIn: false })
+          }
+          onDataChanged={() => refreshDepartmentData()}
+        />
+      )}
+
       {/* PLANCIA SUPERIORE UNICA (ZERO BARRA LATERALE) */}
       <header className="up-topbar">
         {/* SINISTRA: Tasto tattile U + point + Reparto */}
@@ -580,8 +686,21 @@ export default function App() {
           )}
         </div>
 
-        {/* DESTRA: + Prenota, Agenda (GIALLA PIENA AD ALTO CONTRASTO), Importa CSV (solo Master), Icone Tablet/PC e Profilo */}
+        {/* DESTRA: Cerca Paziente, + Prenota, Agenda, Importa CSV (solo Master), Icone Tablet/PC e Profilo */}
         <div className="up-topbar-right">
+          <button
+            type="button"
+            className="up-icon-btn"
+            onClick={() => setShowPatientSearch(true)}
+            title="Cerca Paziente (visite passate e future)"
+            aria-label="Cerca Paziente"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+          </button>
+
           <button
             type="button"
             className="up-btn primary"
@@ -943,6 +1062,51 @@ export default function App() {
             <p className="up-muted" style={{ marginBottom: 18 }}>
               <strong>Email:</strong> {profile.email}
             </p>
+
+            {/* Attivazione notifiche sul dispositivo (iPhone PWA / Android / PC) */}
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: '#18181e',
+                border: '1px solid #27272e',
+                marginBottom: 18,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#f4f4f5' }}>
+                    Notifiche e Alert sul dispositivo
+                  </div>
+                  <div className="up-muted" style={{ fontSize: 12 }}>
+                    {notifPermission === 'granted'
+                      ? 'Attive: riceverai gli avvisi di impegnative e segnalazioni.'
+                      : 'Su iPhone: apri Upoint dall’icona sulla schermata Home e tocca Attiva.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`up-btn ${notifPermission === 'granted' ? 'success' : 'gold'}`}
+                  style={{ padding: '7px 14px', fontSize: 12 }}
+                  onClick={handleEnableDeviceNotifications}
+                >
+                  {notifPermission === 'granted' ? '✓ Notifiche Attive' : '🔔 Attiva Notifiche'}
+                </button>
+              </div>
+              {notifMsg && (
+                <div className="up-muted" style={{ fontSize: 12, marginTop: 8, color: '#fde047' }}>
+                  {notifMsg}
+                </div>
+              )}
+            </div>
 
             {/* Controllo CEO per mostrare/nascondere la spunta CUP ✓ nella plancia */}
             {isCEO && (
