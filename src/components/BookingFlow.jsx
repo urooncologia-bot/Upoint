@@ -147,6 +147,8 @@ export default function BookingFlow({
       appointmentTime: chosenDate.time,
       isExtra: chosenDate.isExtra,
       notes: cleanNotes || '',
+      patientInstructions: selectedClinic.patient_instructions || '',
+      bookingContactInfo: selectedClinic.booking_contact_info || '',
     });
   }
 
@@ -236,6 +238,8 @@ export default function BookingFlow({
                 appointmentDateISO: savedReceipt.appointmentDateISO,
                 appointmentTime: savedReceipt.appointmentTime,
                 notes: savedReceipt.notes,
+                patientInstructions: savedReceipt.patientInstructions,
+                bookingContactInfo: savedReceipt.bookingContactInfo,
               })
             }
           >
