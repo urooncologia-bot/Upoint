@@ -17,6 +17,33 @@ const COLORS = [
   '#6366f1', '#4f46e5', '#475569', '#64748b', '#78716c', '#a16207',
 ];
 
+const INSTRUCTION_PRESETS = [
+  {
+    label: '+ Tessera Sanitaria / CF',
+    text: 'Portare Codice Fiscale / Tessera Sanitaria e Impegnativa del Medico.',
+  },
+  {
+    label: '+ Documentazione ed esami',
+    text: 'Portare documentazione clinica ed esami richiesti in visita (referti recenti, esami ematici, TC/RM).',
+  },
+  {
+    label: '+ Digiuno da almeno 6 ore',
+    text: 'Presentarsi a digiuno da almeno 6 ore (è consentito bere modiche quantità di acqua).',
+  },
+  {
+    label: '+ Non occorre digiuno',
+    text: 'Non occorre digiuno prima della prestazione.',
+  },
+  {
+    label: '+ Vescica piena',
+    text: 'Presentarsi a vescica confortrevolmente piena (bere 500 ml di acqua 1 ora prima senza urinare).',
+  },
+  {
+    label: '+ Terapia anticoagulante',
+    text: 'Segnalare al medico eventuale terapia anticoagulante o antiaggregante in corso.',
+  },
+];
+
 // 'CEO' resta il valore tecnico nel DB per i permessi globali; a schermo viene mostrato come 'Admin'
 const ALL_ROLES = ['CEO', 'Medico Master', 'Medico', 'Infermiere Master', 'Infermiere'];
 const DOCTOR_ROLES = ['Medico', 'Medico Master'];
@@ -91,6 +118,7 @@ export default function AdminPanel({
     profile?.role === 'Infermiere Master' && Boolean(profile?.is_coordinator);
 
   const canManageStructure = isAdmin || isPrimario || isMedicoMaster;
+  const canCustomizePatientPrint = isAdmin || isMedicoMaster;
 
   const creatableRoles = useMemo(() => {
     if (isAdmin) return ['Medico', 'Medico Master', 'Infermiere', 'Infermiere Master', 'CEO'];
@@ -138,6 +166,9 @@ export default function AdminPanel({
   const [slotDur, setSlotDur] = useState(15);
   const [allowExtra, setAllowExtra] = useState(true);
   const [active, setActive] = useState(true);
+  const [patientInstructions, setPatientInstructions] = useState('');
+  const [bookingContactInfo, setBookingContactInfo] = useState('');
+  const [applyingContactAll, setApplyingContactAll] = useState(false);
   const [sharedDeptIds, setSharedDeptIds] = useState([]);
   const [allSharedMap, setAllSharedMap] = useState({});
   const [msg, setMsg] = useState('');
@@ -152,7 +183,7 @@ export default function AdminPanel({
   const [userExtraDepts, setUserExtraDepts] = useState({});
   const [extraStats, setExtraStats] = useState([]);
 
-  // Modifiche in bozza sui profili (richiedono clic su "Salva / Conferma")
+  // Modifiche in bozza sui profili
   const [userDrafts, setUserDrafts] = useState({});
   const [userExtraDrafts, setUserExtraDrafts] = useState({});
   const [savingUserId, setSavingUserId] = useState(null);
@@ -355,6 +386,42 @@ export default function AdminPanel({
     onRefreshClinics();
   }
 
+  function appendInstructionPreset(lineText) {
+    setPatientInstructions((prev) => {
+      const existing = prev
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (existing.includes(lineText)) return prev;
+      return [...existing, lineText].join('\n');
+    });
+  }
+
+  async function applyContactInfoToAllDeptClinics() {
+    if (!canCustomizePatientPrint || !activeDepartmentId) return;
+    const trimmed = bookingContactInfo.trim();
+    if (!trimmed) {
+      setSaveErr('Inserisci prima i recapiti (email e/o telefono appuntamenti) da applicare.');
+      return;
+    }
+    setApplyingContactAll(true);
+    setSaveErr('');
+    setMsg('');
+
+    const { error } = await supabase
+      .from('clinics')
+      .update({ booking_contact_info: trimmed })
+      .eq('department_id', activeDepartmentId);
+
+    setApplyingContactAll(false);
+    if (error) {
+      setSaveErr(error.message || 'Errore durante l’aggiornamento dei recapiti.');
+      return;
+    }
+    setMsg('Recapiti spostamento appuntamenti applicati a tutte le prestazioni del reparto.');
+    onRefreshClinics();
+  }
+
   function resetClinic() {
     setEditId(null);
     setName('');
@@ -367,6 +434,8 @@ export default function AdminPanel({
     setSlotDur(15);
     setAllowExtra(true);
     setActive(true);
+    setPatientInstructions('');
+    setBookingContactInfo('');
     setSharedDeptIds([]);
     setSaveErr('');
   }
@@ -383,6 +452,8 @@ export default function AdminPanel({
     setSlotDur(c.slot_duration);
     setAllowExtra(c.allow_extra_slots);
     setActive(c.active);
+    setPatientInstructions(c.patient_instructions || '');
+    setBookingContactInfo(c.booking_contact_info || '');
     setSharedDeptIds(allSharedMap[c.id] || []);
     setMsg('');
     setSaveErr('');
@@ -408,6 +479,11 @@ export default function AdminPanel({
       allow_extra_slots: allowExtra,
       active,
     };
+
+    if (canCustomizePatientPrint) {
+      payload.patient_instructions = patientInstructions.trim() || null;
+      payload.booking_contact_info = bookingContactInfo.trim() || null;
+    }
 
     let savedId = editId;
     if (editId) {
@@ -740,18 +816,15 @@ export default function AdminPanel({
     const currentMerged = { ...targetUser, ...(userDrafts[targetUser.id] || {}) };
     const cleanUpdates = { ...updates };
 
-    // Solo Admin può assegnare il Flag Primario
     if ('can_efficiency' in cleanUpdates && !isAdmin) {
       delete cleanUpdates.can_efficiency;
     }
 
-    // Regola 1: Flag Primario consentito SOLO se il ruolo è 'Medico Master'
     const effectiveNextRole = cleanUpdates.role || currentMerged.role;
     if (effectiveNextRole !== 'Medico Master') {
       cleanUpdates.can_efficiency = false;
     }
 
-    // Regola 2: Flag Coordinatore consentito SOLO se il ruolo è 'Infermiere Master'
     if (effectiveNextRole !== 'Infermiere Master') {
       cleanUpdates.is_coordinator = false;
     } else if ('is_coordinator' in cleanUpdates && !isAdmin && !isPrimario) {
@@ -760,8 +833,6 @@ export default function AdminPanel({
 
     if (Object.keys(cleanUpdates).length === 0) return;
 
-    // Regola 3: Un solo Primario per reparto -> se attivato su questo Medico Master,
-    // toglie automaticamente la bozza Primario ad altri nel medesimo reparto
     const targetDeptId =
       'department_id' in cleanUpdates ? cleanUpdates.department_id : currentMerged.department_id;
     const willBePrimario =
@@ -842,7 +913,6 @@ export default function AdminPanel({
         if (merged.role !== 'Medico Master') sanitizedFields.can_efficiency = false;
         if (merged.role !== 'Infermiere Master') sanitizedFields.is_coordinator = false;
 
-        // Se questo utente diventa il Primario del reparto, rimuovi prima il flag dal precedente Primario dello stesso reparto
         if (sanitizedFields.can_efficiency === true && merged.department_id) {
           const prevPrimario = users.find(
             (other) =>
@@ -1339,6 +1409,94 @@ export default function AdminPanel({
                 </label>
               </div>
 
+              {/* PERSONALIZZAZIONE STAMPA PROMEMORIA A4 PAZIENTE (SOLO ADMIN / MEDICO MASTER) */}
+              {canCustomizePatientPrint && (
+                <div
+                  style={{
+                    padding: 12,
+                    borderRadius: 12,
+                    background: '#18181d',
+                    border: '1px solid rgba(250, 204, 21, 0.38)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 800, color: '#fde047' }}>
+                      Personalizzazione Promemoria A4 Paziente (Admin / Medico Master)
+                    </div>
+                    <div className="up-muted" style={{ fontSize: 11.5 }}>
+                      Queste istruzioni verranno stampate automaticamente sul foglio consegnato al paziente per questa prestazione.
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="up-muted" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
+                      Inserimento rapido voci preimpostate (1 riga per punto):
+                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {INSTRUCTION_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          className="up-btn outline"
+                          style={{
+                            padding: '4px 9px',
+                            fontSize: 11.5,
+                            borderColor: 'rgba(250, 204, 21, 0.45)',
+                            color: '#fef08a',
+                          }}
+                          onClick={() => appendInstructionPreset(preset.text)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="up-label">
+                    Documenti e preparazione specifica per questa prestazione (una voce per riga)
+                    <textarea
+                      className="up-input"
+                      rows={4}
+                      style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.45 }}
+                      placeholder={
+                        'Es:\nPortare Codice Fiscale / Tessera Sanitaria e Impegnativa del Medico.\nPortare documentazione clinica ed esami richiesti in visita.\nNon occorre digiuno.'
+                      }
+                      value={patientInstructions}
+                      onChange={(e) => setPatientInstructions(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="up-label">
+                    Recapiti dedicati per modifica / disdetta appuntamento (Email e Telefono)
+                    <textarea
+                      className="up-input"
+                      rows={2}
+                      style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.45 }}
+                      placeholder="Es: Per necessità di modifica dell'appuntamento contattare via email segreteria.uroonco@ospedale.it oppure telefonicamente il numero 010 0000000 (lun–ven 10:00–12:00, dedicato solo agli appuntamenti)."
+                      value={bookingContactInfo}
+                      onChange={(e) => setBookingContactInfo(e.target.value)}
+                    />
+                  </label>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="up-btn outline"
+                      style={{ fontSize: 11.5, padding: '5px 10px' }}
+                      disabled={applyingContactAll || !bookingContactInfo.trim()}
+                      onClick={applyContactInfoToAllDeptClinics}
+                    >
+                      {applyingContactAll
+                        ? 'Applicazione in corso...'
+                        : 'Applica questi recapiti a tutte le prestazioni del reparto'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {otherDepts.length > 0 && (
                 <div
                   style={{
@@ -1446,6 +1604,19 @@ export default function AdminPanel({
                           }}
                         >
                           {r.name}
+                        </span>
+                      )}
+                      {c.patient_instructions && (
+                        <span
+                          className="tag"
+                          style={{
+                            background: 'rgba(161,161,170,0.16)',
+                            color: '#e4e4e7',
+                            marginLeft: 6,
+                          }}
+                          title="Promemoria A4 personalizzato attivo"
+                        >
+                          A4 Personalizzato
                         </span>
                       )}
                       {(ext || (allSharedMap[c.id] || []).length > 0) && (
@@ -1930,7 +2101,6 @@ export default function AdminPanel({
                     </form>
                   )}
 
-                  {/* Flag Primario: visibile SOLO per Medico Master e massimo 1 per reparto */}
                   {canTogglePrimario && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <label
@@ -1967,7 +2137,6 @@ export default function AdminPanel({
                     </div>
                   )}
 
-                  {/* Flag Coordinatore: visibile SOLO per Infermiere Master */}
                   {canToggleCoordinator && (
                     <label
                       style={{
