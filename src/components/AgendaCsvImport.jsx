@@ -1,0 +1,310 @@
+import React, { useState } from 'react';
+import { supabase } from '../services/supabaseClient';
+import { formatDateIT } from '../engine/scheduling';
+import {
+  buildSampleCsvContent,
+  parseAgendaCsvText,
+} from '../engine/csvAgendaImporter';
+
+const MASTER_ROLES = ['CEO', 'Admin', 'Medico Master', 'Infermiere Master'];
+
+export default function AgendaCsvImport({
+  clinics = [],
+  profile,
+  departmentName = 'Reparto',
+  onImported,
+  onClose,
+}) {
+  const canImportCsv = MASTER_ROLES.includes(profile?.role);
+  const activeClinics = clinics.filter((c) => c.active);
+
+  const [fallbackClinicId, setFallbackClinicId] = useState(activeClinics[0]?.id || '');
+  const [fileName, setFileName] = useState('');
+  const [parsedRows, setParsedRows] = useState([]);
+  const [parseError, setParseError] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState(null);
+
+  if (!canImportCsv) {
+    return (
+      <div className="up-card">
+        <div className="up-alert error">
+          Accesso negato: l&apos;importazione massiva di agende CSV è riservata esclusivamente agli utenti Master (Admin, Medico Master, Infermiere Master).
+        </div>
+      </div>
+    );
+  }
+
+  function handleDownloadTemplate() {
+    const csvContent = buildSampleCsvContent(activeClinics);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', 'modello_importazione_agenda_upoint.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  function handleFileSelected(e) {
+    const file = e.target.files?.[0];
+    setImportResult(null);
+    setParseError('');
+    setParsedRows([]);
+
+    if (!file) {
+      setFileName('');
+      return;
+    }
+
+    setFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = ev.target?.result || '';
+      const { rows, error } = parseAgendaCsvText(text, activeClinics, fallbackClinicId);
+      if (error) {
+        setParseError(error);
+      } else {
+        setParsedRows(rows);
+      }
+    };
+    reader.onerror = () => {
+      setParseError('Impossibile leggere il file selezionato.');
+    };
+    reader.readAsText(file, 'UTF-8');
+  }
+
+  const validRows = parsedRows.filter((r) => r.valid);
+  const invalidRows = parsedRows.filter((r) => !r.valid);
+
+  async function handleConfirmImport() {
+    if (!canImportCsv || validRows.length === 0) return;
+    setImporting(true);
+    setParseError('');
+
+    const payloads = validRows.map((r) => ({
+      clinic_id: r.clinicId,
+      appointment_date: r.appointmentDate,
+      appointment_time: r.appointmentTime,
+      patient_first_name: r.firstName,
+      patient_last_name: r.lastName,
+      patient_dob: r.dob,
+      patient_phone: r.phone,
+      priority_code: 'custom',
+      is_extra_slot: false,
+      scheduled: true,
+      notes: r.notes,
+      created_by: profile.id,
+    }));
+
+    // Inserimento a blocchi da 100 righe per massima affidabilità
+    const chunkSize = 100;
+    let insertedCount = 0;
+
+    for (let i = 0; i < payloads.length; i += chunkSize) {
+      const batch = payloads.slice(i, i + chunkSize);
+      const { error } = await supabase.from('appointments').insert(batch);
+      if (error) {
+        setImporting(false);
+        setParseError(
+          `Errore durante il salvataggio (importati ${insertedCount} su ${payloads.length}): ${error.message}`
+        );
+        return;
+      }
+      insertedCount += batch.length;
+    }
+
+    setImporting(false);
+    setImportResult({
+      imported: insertedCount,
+      skipped: invalidRows.length,
+    });
+    if (onImported) await onImported();
+  }
+
+  return (
+    <div>
+      <div className="up-card" style={{ borderColor: 'rgba(250, 204, 21, 0.35)' }}>
+        <div className="patient-header" style={{ marginBottom: 10 }}>
+          <div>
+            <h3 style={{ margin: 0 }}>Importazione Agenda da CSV — {departmentName}</h3>
+            <div className="up-muted" style={{ fontSize: 12 }}>
+              Strumento riservato agli utenti Master per migrare appuntamenti da un vecchio sistema o Excel.
+            </div>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              className="up-btn outline"
+              style={{ padding: '6px 12px' }}
+              onClick={onClose}
+            >
+              Chiudi
+            </button>
+          )}
+        </div>
+
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 12,
+            background: '#18181d',
+            border: '1px solid #27272a',
+            marginBottom: 14,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <div style={{ fontSize: 13 }}>
+            <strong>1. Prepara o esporta il file CSV</strong>
+            <div className="up-muted" style={{ fontSize: 12 }}>
+              Colonne supportate: <code>Data; Ora; Ambulatorio; Cognome; Nome; DataNascita; Telefono; Note</code>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="up-btn outline"
+            style={{ fontSize: 12, padding: '7px 12px' }}
+            onClick={handleDownloadTemplate}
+          >
+            ⬇ Scarica Modello CSV Excel
+          </button>
+        </div>
+
+        <div className="up-form">
+          <label className="up-label">
+            Ambulatorio predefinito (usato se la colonna &quot;Ambulatorio&quot; nel CSV è vuota)
+            <select
+              className="up-select"
+              value={fallbackClinicId}
+              onChange={(e) => setFallbackClinicId(e.target.value)}
+            >
+              <option value="">— Nessun predefinito (obbligatorio nel CSV) —</option>
+              {activeClinics.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="up-label">
+            2. Seleziona il file .CSV dal computer
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              className="up-input"
+              style={{ paddingTop: 9 }}
+              onChange={handleFileSelected}
+            />
+          </label>
+        </div>
+
+        {parseError && (
+          <div className="up-alert error" style={{ marginTop: 10 }}>
+            {parseError}
+          </div>
+        )}
+
+        {importResult && (
+          <div
+            className="up-alert success"
+            style={{
+              marginTop: 12,
+              border: '1px solid rgba(34, 197, 94, 0.5)',
+            }}
+          >
+            <strong>✓ Migrazione completata con successo!</strong> Importati{' '}
+            <strong>{importResult.imported}</strong> appuntamenti in agenda
+            {importResult.skipped > 0
+              ? ` (${importResult.skipped} righe non valide sono state escluse).`
+              : '.'}
+          </div>
+        )}
+      </div>
+
+      {parsedRows.length > 0 && !importResult && (
+        <div className="up-card">
+          <div className="patient-header" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+            <div>
+              <h3 style={{ margin: 0 }}>
+                Anteprima controllo ({fileName})
+              </h3>
+              <div className="up-muted" style={{ fontSize: 12 }}>
+                Righe pronte: <strong style={{ color: '#86efac' }}>{validRows.length}</strong> •{' '}
+                Righe con errori da escludere:{' '}
+                <strong style={{ color: invalidRows.length > 0 ? '#fca5a5' : '#a1a1aa' }}>
+                  {invalidRows.length}
+                </strong>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="up-btn primary"
+              disabled={validRows.length === 0 || importing}
+              onClick={handleConfirmImport}
+            >
+              {importing
+                ? 'Importazione in corso...'
+                : `✓ Conferma e Importa ${validRows.length} Appuntamenti`}
+            </button>
+          </div>
+
+          <div style={{ maxHeight: 380, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {parsedRows.map((row) => (
+              <div
+                key={row.lineNum}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 10,
+                  background: row.valid ? '#18181d' : 'rgba(127, 29, 29, 0.25)',
+                  border: row.valid
+                    ? '1px solid #27272a'
+                    : '1px solid rgba(248, 113, 113, 0.45)',
+                  fontSize: 13,
+                }}
+              >
+                <div className="patient-header">
+                  <div>
+                    <span className="up-muted" style={{ marginRight: 8 }}>
+                      Riga {row.lineNum}:
+                    </span>
+                    <strong>
+                      {row.lastName || '—'} {row.firstName !== '-' ? row.firstName : ''}
+                    </strong>{' '}
+                    • <span>{row.clinicName}</span> •{' '}
+                    <span style={{ color: '#facc15' }}>
+                      {row.appointmentDate ? formatDateIT(row.appointmentDate) : 'Data errata'}{' '}
+                      ({row.appointmentTime})
+                    </span>
+                  </div>
+                  <span className={`tag ${row.valid ? 'done' : 'extra'}`}>
+                    {row.valid ? 'Pronta' : 'Esclusa'}
+                  </span>
+                </div>
+
+                {row.errors.length > 0 && (
+                  <div style={{ color: '#fca5a5', fontSize: 12, marginTop: 4 }}>
+                    Errore: {row.errors.join(' • ')}
+                  </div>
+                )}
+
+                {row.valid && row.warnings.length > 0 && (
+                  <div style={{ color: '#fde047', fontSize: 12, marginTop: 4 }}>
+                    Nota: {row.warnings.join(' • ')}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
