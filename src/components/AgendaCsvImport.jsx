@@ -1,12 +1,20 @@
 import React, { useState } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { formatDateIT } from '../engine/scheduling';
+import { formatDateISO, formatDateIT } from '../engine/scheduling';
 import {
   buildSampleCsvContent,
   parseAgendaCsvText,
 } from '../engine/csvAgendaImporter';
 
 const MASTER_ROLES = ['CEO', 'Admin', 'Medico Master', 'Infermiere Master'];
+
+function escapeCsvCell(value) {
+  const str = String(value ?? '').replace(/\r?\n/g, ' ').trim();
+  if (str.includes(';') || str.includes('"')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
 export default function AgendaCsvImport({
   clinics = [],
@@ -23,13 +31,14 @@ export default function AgendaCsvImport({
   const [parsedRows, setParsedRows] = useState([]);
   const [parseError, setParseError] = useState('');
   const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
 
   if (!canImportCsv) {
     return (
       <div className="up-card">
         <div className="up-alert error">
-          Accesso negato: l&apos;importazione massiva di agende CSV è riservata esclusivamente agli utenti Master (Admin, Medico Master, Infermiere Master).
+          Accesso negato: l&apos;importazione ed esportazione massiva di agende CSV è riservata esclusivamente agli utenti Master (Admin, Medico Master, Infermiere Master).
         </div>
       </div>
     );
@@ -46,6 +55,89 @@ export default function AgendaCsvImport({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  }
+
+  async function handleExportBackupCsv() {
+    if (!canImportCsv) return;
+    setExporting(true);
+    setParseError('');
+
+    const clinicIds = clinics.map((c) => c.id);
+    if (clinicIds.length === 0) {
+      setExporting(false);
+      setParseError('Nessun ambulatorio trovato nel reparto attivo da esportare.');
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('appointments')
+      .select('*, clinics(name)')
+      .in('clinic_id', clinicIds)
+      .order('appointment_date', { ascending: true })
+      .order('appointment_time', { ascending: true });
+
+    if (error) {
+      setExporting(false);
+      setParseError(`Errore durante l'esportazione: ${error.message}`);
+      return;
+    }
+
+    const header = [
+      'Data',
+      'Ora',
+      'Ambulatorio',
+      'Cognome',
+      'Nome',
+      'DataNascita',
+      'Telefono',
+      'Note',
+      'StatoVisita',
+      'Esito',
+      'ExtraSlot',
+      'SchedulatoCUP',
+    ].join(';');
+
+    const statusLabels = {
+      expected: 'Atteso',
+      arrived: 'Arrivato in sala',
+      in_visit: 'In visita',
+      completed: 'Conclusa',
+      no_show: 'Assente (No-show)',
+    };
+
+    const lines = (data || []).map((row) =>
+      [
+        escapeCsvCell(row.appointment_date ? formatDateIT(row.appointment_date) : ''),
+        escapeCsvCell(String(row.appointment_time || '').slice(0, 5)),
+        escapeCsvCell(row.clinics?.name || ''),
+        escapeCsvCell(row.patient_last_name || ''),
+        escapeCsvCell(row.patient_first_name || ''),
+        escapeCsvCell(row.patient_dob ? formatDateIT(row.patient_dob) : ''),
+        escapeCsvCell(row.patient_phone || ''),
+        escapeCsvCell(row.notes || ''),
+        escapeCsvCell(statusLabels[row.visit_status] || row.visit_status || 'Atteso'),
+        escapeCsvCell(row.visit_outcome || ''),
+        escapeCsvCell(row.is_extra_slot ? 'SI' : 'NO'),
+        escapeCsvCell(row.scheduled ? 'SI' : 'NO'),
+      ].join(';')
+    );
+
+    const csvContent = '\uFEFF' + [header, ...lines].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const safeDept = String(departmentName || 'reparto')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_');
+    const todayTag = formatDateISO(new Date());
+
+    link.href = url;
+    link.setAttribute('download', `backup_agenda_${safeDept}_${todayTag}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setExporting(false);
   }
 
   function handleFileSelected(e) {
@@ -129,9 +221,9 @@ export default function AgendaCsvImport({
       <div className="up-card" style={{ borderColor: 'rgba(250, 204, 21, 0.35)' }}>
         <div className="patient-header" style={{ marginBottom: 10 }}>
           <div>
-            <h3 style={{ margin: 0 }}>Importazione Agenda da CSV — {departmentName}</h3>
+            <h3 style={{ margin: 0 }}>Importazione & Backup Agenda CSV — {departmentName}</h3>
             <div className="up-muted" style={{ fontSize: 12 }}>
-              Strumento riservato agli utenti Master per migrare appuntamenti da un vecchio sistema o Excel.
+              Strumento riservato agli utenti Master per migrare appuntamenti o scaricare il backup completo su Excel.
             </div>
           </div>
           {onClose && (
@@ -161,19 +253,31 @@ export default function AgendaCsvImport({
           }}
         >
           <div style={{ fontSize: 13 }}>
-            <strong>1. Prepara o esporta il file CSV</strong>
+            <strong>1. Scarica backup completo o modello CSV</strong>
             <div className="up-muted" style={{ fontSize: 12 }}>
               Colonne supportate: <code>Data; Ora; Ambulatorio; Cognome; Nome; DataNascita; Telefono; Note</code>
             </div>
           </div>
-          <button
-            type="button"
-            className="up-btn outline"
-            style={{ fontSize: 12, padding: '7px 12px' }}
-            onClick={handleDownloadTemplate}
-          >
-            ⬇ Scarica Modello CSV Excel
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="up-btn gold"
+              style={{ fontSize: 12, padding: '7px 12px' }}
+              disabled={exporting}
+              onClick={handleExportBackupCsv}
+            >
+              {exporting ? 'Esportazione...' : '⬇ Esporta Backup CSV Agenda'}
+            </button>
+
+            <button
+              type="button"
+              className="up-btn outline"
+              style={{ fontSize: 12, padding: '7px 12px' }}
+              onClick={handleDownloadTemplate}
+            >
+              ⬇ Scarica Modello CSV Excel
+            </button>
+          </div>
         </div>
 
         <div className="up-form">
@@ -194,7 +298,7 @@ export default function AgendaCsvImport({
           </label>
 
           <label className="up-label">
-            2. Seleziona il file .CSV dal computer
+            2. Seleziona il file .CSV dal computer da importare
             <input
               type="file"
               accept=".csv,text/csv"
@@ -278,7 +382,7 @@ export default function AgendaCsvImport({
                     <strong>
                       {row.lastName || '—'} {row.firstName !== '-' ? row.firstName : ''}
                     </strong>{' '}
-                    • <span>{row.clinicName}</span> •{' '}
+                    - <span>{row.clinicName}</span> •{' '}
                     <span style={{ color: '#facc15' }}>
                       {row.appointmentDate ? formatDateIT(row.appointmentDate) : 'Data errata'}{' '}
                       ({row.appointmentTime})
