@@ -6,6 +6,7 @@ import {
   formatDateISO,
   formatDateIT,
 } from '../engine/scheduling';
+import { printPatientReminderA4 } from '../engine/printA4';
 
 export default function BookingFlow({
   clinics,
@@ -38,6 +39,7 @@ export default function BookingFlow({
   const [chosenDate, setChosenDate] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [savedReceipt, setSavedReceipt] = useState(null);
 
   useEffect(() => {
     if (step === 4 && selectedClinic && priorityCode && !isWalkIn) {
@@ -112,17 +114,21 @@ export default function BookingFlow({
     setSaving(true);
     setError('');
 
+    const cleanFirst = firstName.trim();
+    const cleanLast = lastName.trim();
+    const cleanNotes = notes.trim() || null;
+
     const { error: insertErr } = await supabase.from('appointments').insert({
       clinic_id: selectedClinic.id,
       appointment_date: chosenDate.date,
       appointment_time: chosenDate.time,
-      patient_first_name: firstName.trim(),
-      patient_last_name: lastName.trim(),
+      patient_first_name: cleanFirst,
+      patient_last_name: cleanLast,
       patient_dob: dob || null,
       patient_phone: phone.trim() || null,
       priority_code: priorityCode,
       is_extra_slot: chosenDate.isExtra,
-      notes: notes.trim() || null,
+      notes: cleanNotes,
       created_by: profile.id,
     });
 
@@ -131,7 +137,117 @@ export default function BookingFlow({
       setError('Errore nel salvataggio della prenotazione. Riprova.');
       return;
     }
-    onDone();
+
+    setSavedReceipt({
+      patientName: `${cleanLast} ${cleanFirst}`,
+      patientDob: dob || '',
+      clinicName: selectedClinic.name,
+      roomName: selectedClinic.rooms?.name || '',
+      appointmentDateISO: chosenDate.date,
+      appointmentTime: chosenDate.time,
+      isExtra: chosenDate.isExtra,
+      notes: cleanNotes || '',
+    });
+  }
+
+  if (savedReceipt) {
+    return (
+      <div
+        className="up-card"
+        style={{
+          border: '1px solid rgba(34, 197, 94, 0.55)',
+          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.6)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+          <span
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: '50%',
+              background: '#16a34a',
+              color: '#ffffff',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontWeight: 800,
+              fontSize: 18,
+              flexShrink: 0,
+            }}
+          >
+            ✓
+          </span>
+          <div>
+            <h3 style={{ margin: 0, color: '#86efac' }}>Prenotazione Confermata</h3>
+            <div className="up-muted" style={{ fontSize: 12 }}>
+              Appuntamento salvato in agenda e inviato alla coda CUP.
+            </div>
+          </div>
+        </div>
+
+        <div
+          style={{
+            padding: 14,
+            borderRadius: 12,
+            background: '#18181e',
+            border: '1px solid #27272a',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+            fontSize: 14,
+            marginBottom: 16,
+          }}
+        >
+          <div>
+            <span className="up-muted">Paziente: </span>
+            <strong>{savedReceipt.patientName}</strong>
+          </div>
+          <div>
+            <span className="up-muted">Prestazione: </span>
+            <strong>{savedReceipt.clinicName}</strong>
+            {savedReceipt.roomName ? ` (${savedReceipt.roomName})` : ''}
+          </div>
+          <div>
+            <span className="up-muted">Data e ora: </span>
+            <strong style={{ color: '#facc15' }}>
+              {formatDateIT(savedReceipt.appointmentDateISO)} alle{' '}
+              {String(savedReceipt.appointmentTime).slice(0, 5)}
+            </strong>
+            {savedReceipt.isExtra ? ' (Extra slot)' : ''}
+          </div>
+          {savedReceipt.notes && (
+            <div>
+              <span className="up-muted">Note: </span>
+              <span>{savedReceipt.notes}</span>
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <button
+            type="button"
+            className="up-btn gold full"
+            onClick={() =>
+              printPatientReminderA4({
+                patientName: savedReceipt.patientName,
+                patientDob: savedReceipt.patientDob,
+                clinicName: savedReceipt.clinicName,
+                roomName: savedReceipt.roomName,
+                appointmentDateISO: savedReceipt.appointmentDateISO,
+                appointmentTime: savedReceipt.appointmentTime,
+                notes: savedReceipt.notes,
+              })
+            }
+          >
+            🖨️ Stampa Promemoria A4 per il Paziente
+          </button>
+
+          <button type="button" className="up-btn primary full" onClick={onDone}>
+            ✓ Chiudi e torna alle Stanze
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
