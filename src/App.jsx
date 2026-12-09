@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from './services/supabaseClient';
 import { formatDateISO, formatDateIT } from './engine/scheduling';
+import { installGlobalButtonFeedback, triggerHapticTap } from './engine/tactileFeedback';
 import UpointLogo from './components/UpointLogo';
 import Login from './components/Login';
 import HomeGrid from './components/HomeGrid';
@@ -44,6 +45,10 @@ export default function App() {
   const [queuePending, setQueuePending] = useState(null);
   const [newPassword, setNewPassword] = useState('');
   const [pwdMsg, setPwdMsg] = useState('');
+
+  useEffect(() => {
+    return installGlobalButtonFeedback();
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -395,9 +400,7 @@ export default function App() {
 
   function triggerTactileHome() {
     setUPressed(true);
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(14);
-    }
+    triggerHapticTap(16);
     setTimeout(() => setUPressed(false), 160);
     openTab('home');
   }
@@ -459,6 +462,8 @@ export default function App() {
   const waitingInSalaCount = todayAppointments.filter(
     (a) => a.visit_status === 'arrived'
   ).length;
+
+  const isAgendaActive = activeTab === 'agenda' && !selectedRoom && !bookingContext;
 
   return (
     <div className="up-shell">
@@ -575,7 +580,7 @@ export default function App() {
           )}
         </div>
 
-        {/* DESTRA: + Prenota, Agenda (con icona gialla sempre visibile), Importa CSV (solo Master), Icone Tablet/PC e Profilo */}
+        {/* DESTRA: + Prenota, Agenda (GIALLA PIENA AD ALTO CONTRASTO), Importa CSV (solo Master), Icone Tablet/PC e Profilo */}
         <div className="up-topbar-right">
           <button
             type="button"
@@ -590,34 +595,39 @@ export default function App() {
 
           <button
             type="button"
-            className={`up-btn ${
-              activeTab === 'agenda' && !selectedRoom && !bookingContext ? 'gold' : 'outline'
-            }`}
+            className="up-btn"
             style={{
-              padding: '6px 11px',
+              padding: '7px 12px',
               fontSize: 13,
-              borderColor: 'rgba(250, 204, 21, 0.55)',
+              fontWeight: 700,
+              backgroundColor: isAgendaActive ? '#fde047' : '#facc15',
+              color: '#09090b',
+              border: isAgendaActive ? '2px solid #ffffff' : '1px solid #eab308',
+              boxShadow: isAgendaActive
+                ? '0 0 0 2px rgba(250, 204, 21, 0.45)'
+                : '0 2px 6px rgba(250, 204, 21, 0.25)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
             }}
             onClick={() => openTab('agenda')}
             title="Agenda Completa"
           >
-            <span className="up-agenda-icon-badge">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#facc15"
-                strokeWidth="2.3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                <line x1="16" y1="2" x2="16" y2="6" />
-                <line x1="8" y1="2" x2="8" y2="6" />
-                <line x1="3" y1="10" x2="21" y2="10" />
-              </svg>
-            </span>
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#09090b"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
             <span>Agenda</span>
           </button>
 
