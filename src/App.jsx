@@ -22,6 +22,19 @@ export default function App() {
   const [profile, setProfile] = useState(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
 
+  // Flusso dedicato al ritorno dal link email "Password dimenticata"
+  const [isRecoveryMode, setIsRecoveryMode] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const hash = window.location.hash || '';
+    const search = window.location.search || '';
+    return hash.includes('type=recovery') || search.includes('type=recovery');
+  });
+  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [recoveryConfirm, setRecoveryConfirm] = useState('');
+  const [recoveryMsg, setRecoveryMsg] = useState('');
+  const [recoveryError, setRecoveryError] = useState('');
+  const [savingRecovery, setSavingRecovery] = useState(false);
+
   // Stato Multi-Reparto
   const [allDepartments, setAllDepartments] = useState([]);
   const [accessibleDepartments, setAccessibleDepartments] = useState([]);
@@ -66,7 +79,14 @@ export default function App() {
       else setLoadingAuth(false);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, newSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryMode(true);
+        setRecoveryPassword('');
+        setRecoveryConfirm('');
+        setRecoveryMsg('');
+        setRecoveryError('');
+      }
       setSession(newSession);
       if (newSession) loadProfile(newSession.user.id);
       else {
@@ -439,6 +459,42 @@ export default function App() {
     setQueuePending(null);
   }
 
+  async function handleCompletePasswordRecovery(e) {
+    e.preventDefault();
+    setRecoveryError('');
+    setRecoveryMsg('');
+
+    if (recoveryPassword.length < 6) {
+      setRecoveryError('La nuova password deve avere almeno 6 caratteri.');
+      return;
+    }
+    if (recoveryPassword !== recoveryConfirm) {
+      setRecoveryError('Le due password non coincidono.');
+      return;
+    }
+
+    setSavingRecovery(true);
+    const { error } = await supabase.auth.updateUser({ password: recoveryPassword });
+    setSavingRecovery(false);
+
+    if (error) {
+      setRecoveryError(error.message || 'Errore durante l’aggiornamento della password.');
+      return;
+    }
+
+    setRecoveryMsg('Password aggiornata con successo! Accesso in corso...');
+    if (typeof window !== 'undefined' && window.location.hash) {
+      window.history.replaceState({}, '', window.location.pathname || '/');
+    }
+    setTimeout(() => {
+      setIsRecoveryMode(false);
+      setRecoveryPassword('');
+      setRecoveryConfirm('');
+      setRecoveryMsg('');
+      setActiveTab('home');
+    }, 900);
+  }
+
   async function handlePasswordChange(e) {
     e.preventDefault();
     setPwdMsg('');
@@ -457,6 +513,7 @@ export default function App() {
 
   async function handleLogout() {
     await supabase.auth.signOut();
+    setIsRecoveryMode(false);
     setSelectedRoom(null);
     setSelectedRoomDate(null);
     setBookingContext(null);
@@ -478,6 +535,77 @@ export default function App() {
     return <Login />;
   }
 
+  // SCHERMATA DEDICATA AL RIPRISTINO PASSWORD DOPO CLIC SUL LINK EMAIL
+  if (isRecoveryMode) {
+    return (
+      <div className="login-page">
+        <div className="up-card" style={{ width: '100%', maxWidth: 400, padding: 24 }}>
+          <div style={{ textAlign: 'center', marginBottom: 16 }}>
+            <UpointLogo size="large" />
+            <h3 style={{ margin: '12px 0 4px' }}>Imposta nuova password</h3>
+            <p className="up-muted" style={{ fontSize: 13 }}>
+              Ciao <strong>{profile.full_name}</strong>, inserisci la nuova password per il tuo
+              account Upoint.
+            </p>
+          </div>
+
+          <form onSubmit={handleCompletePasswordRecovery} className="up-form">
+            <label className="up-label">
+              Nuova password (min. 6 caratteri)
+              <input
+                type="password"
+                className="up-input"
+                placeholder="Digita la nuova password"
+                value={recoveryPassword}
+                onChange={(e) => setRecoveryPassword(e.target.value)}
+                autoFocus
+                required
+              />
+            </label>
+
+            <label className="up-label">
+              Conferma nuova password
+              <input
+                type="password"
+                className="up-input"
+                placeholder="Ripeti la nuova password"
+                value={recoveryConfirm}
+                onChange={(e) => setRecoveryConfirm(e.target.value)}
+                required
+              />
+            </label>
+
+            {recoveryError && <div className="up-alert error">{recoveryError}</div>}
+            {recoveryMsg && <div className="up-alert success">{recoveryMsg}</div>}
+
+            <button
+              type="submit"
+              className="up-btn gold full"
+              disabled={savingRecovery}
+              style={{ marginTop: 4 }}
+            >
+              {savingRecovery ? 'Salvataggio...' : 'Salva nuova password'}
+            </button>
+
+            <button
+              type="button"
+              className="up-link-btn"
+              style={{ alignSelf: 'center', marginTop: 6 }}
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.location.hash) {
+                  window.history.replaceState({}, '', window.location.pathname || '/');
+                }
+                setIsRecoveryMode(false);
+              }}
+            >
+              Salta e vai alle Stanze
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   const isCEO = profile.role === 'CEO' || profile.role === 'Admin';
   const isPrimario = Boolean(profile.can_efficiency);
   const isNurseMaster = profile.role === 'Infermiere Master';
@@ -486,6 +614,7 @@ export default function App() {
     ['Infermiere', 'Infermiere Master'].includes(profile.role);
   const isDoctorRole = ['CEO', 'Admin', 'Medico Master', 'Medico'].includes(profile.role);
 
+  // Importazione CSV riservata esclusivamente agli utenti Master (Admin/CEO, Medico Master, Infermiere Master)
   const canImportCsv = ['CEO', 'Admin', 'Medico Master', 'Infermiere Master'].includes(profile.role);
 
   const canManageClinics =
@@ -633,6 +762,7 @@ export default function App() {
 
         {/* CENTRO: Spie vive di stato (✓ CUP, ! Segnalazioni, Accettazione) */}
         <div className="up-topbar-center">
+          {/* Spunta ✓: visibile solo a Infermiere Master (o CEO se attivata) */}
           {canSeeCupBadge && (
             <button
               type="button"
@@ -651,6 +781,7 @@ export default function App() {
             </button>
           )}
 
+          {/* Punto esclamativo !: rosso per il Medico solo se ha segnalazioni personali */}
           {isDoctorRole && myAlerts.length > 0 && (
             <button
               type="button"
@@ -663,6 +794,7 @@ export default function App() {
             </button>
           )}
 
+          {/* Supervisione segnalazioni discreta per Primario/CEO quando non ne hanno di personali */}
           {(isCEO || isPrimario) && myAlerts.length === 0 && supervisionAlertsCount > 0 && (
             <button
               type="button"
@@ -674,6 +806,7 @@ export default function App() {
             </button>
           )}
 
+          {/* Accettazione alfabetica: icona dedicata per Infermiere Master e CEO */}
           {canSeeReception && (
             <button
               type="button"
@@ -696,7 +829,7 @@ export default function App() {
           )}
         </div>
 
-        {/* DESTRA: Cerca Paziente, + Prenota, Agenda, Importa CSV, Icone Tablet/PC e Profilo */}
+        {/* DESTRA: Cerca Paziente, + Prenota, Agenda, Importa CSV (solo Master), Icone Tablet/PC e Profilo */}
         <div className="up-topbar-right">
           <button
             type="button"
@@ -760,6 +893,7 @@ export default function App() {
             <span>Agenda</span>
           </button>
 
+          {/* Importa CSV da vecchio gestionale — SOLO Utenti Master (PC/Tablet) */}
           {canImportCsv && (
             <button
               type="button"
@@ -767,7 +901,7 @@ export default function App() {
                 activeTab === 'import_csv' && !selectedRoom && !bookingContext ? 'active' : ''
               }`}
               onClick={() => openTab('import_csv')}
-              title="Importa / Esporta Agenda CSV (Solo Master)"
+              title="Importa Agenda da CSV (Solo Master)"
               aria-label="Importa Agenda CSV"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -778,6 +912,7 @@ export default function App() {
             </button>
           )}
 
+          {/* Efficientamento (Grafico con freccia in alto) — SOLO Tablet e PC */}
           {canAccessEfficiency && (
             <button
               type="button"
@@ -798,6 +933,7 @@ export default function App() {
             </button>
           )}
 
+          {/* Gestione Reparto (Chiave inglese e cacciavite) — SOLO Tablet e PC */}
           {canManageClinics && (
             <button
               type="button"
@@ -814,6 +950,7 @@ export default function App() {
             </button>
           )}
 
+          {/* Schermo Sala d'Attesa (Monitor) — SOLO CEO */}
           {isCEO && (
             <button
               type="button"
@@ -832,6 +969,7 @@ export default function App() {
             </button>
           )}
 
+          {/* Profilo (Omino) — Visibile su tutti i dispositivi */}
           <button
             type="button"
             className={`up-icon-btn ${
