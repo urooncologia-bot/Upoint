@@ -7,6 +7,7 @@ import EfficiencyMatrix from './EfficiencyMatrix';
 import EfficiencyWhatIf from './EfficiencyWhatIf';
 import EfficiencyReportPrint from './EfficiencyReportPrint';
 import EfficiencyEquipmentInventory from './EfficiencyEquipmentInventory';
+import EfficiencyDoctorsPanel from './EfficiencyDoctorsPanel';
 
 function shiftDaysISO(daysOffset) {
   const d = new Date();
@@ -21,7 +22,7 @@ export default function EfficiencyDashboard({
   clinics = [],
   onRefreshClinics,
 }) {
-  const isCEO = profile?.role === 'CEO';
+  const isCEO = profile?.role === 'CEO' || profile?.role === 'Admin';
   const isPrimario = Boolean(profile?.can_efficiency);
   const isAuthorized = isCEO || isPrimario;
 
@@ -35,8 +36,8 @@ export default function EfficiencyDashboard({
   const [endDate, setEndDate] = useState(() => shiftDaysISO(0));
 
   // Sotto-schede plancia:
-  // Primario -> solo 'overview' | 'heatmap'
-  // CEO -> 'overview' | 'heatmap' | 'matrix' | 'inventory'
+  // Primario -> 'overview' | 'doctors' | 'heatmap'
+  // CEO -> 'overview' | 'doctors' | 'heatmap' | 'matrix' | 'inventory'
   const [subTab, setSubTab] = useState('overview');
 
   // Dati caricati dal database
@@ -46,6 +47,8 @@ export default function EfficiencyDashboard({
   const [roomDevices, setRoomDevices] = useState([]);
   const [matrix, setMatrix] = useState([]);
   const [appointments, setAppointments] = useState([]);
+  const [clinicalRows, setClinicalRows] = useState([]);
+  const [profilesById, setProfilesById] = useState({});
   const [loading, setLoading] = useState(false);
 
   // Stato Simulatore What-If (solo CEO)
@@ -102,6 +105,8 @@ export default function EfficiencyDashboard({
       { data: devicesData },
       { data: closuresData },
       { data: apptsData },
+      { data: clinicalApptsData },
+      { data: profilesData },
     ] = await Promise.all([
       supabase
         .from('rooms')
@@ -128,6 +133,17 @@ export default function EfficiencyDashboard({
             p_end_date: endDate,
           })
         : Promise.resolve({ data: [] }),
+      clinicIds.length > 0
+        ? supabase
+            .from('appointments')
+            .select(
+              'id, clinic_id, appointment_date, visit_status, visit_outcome, is_extra_slot, called_by, called_at, completed_at'
+            )
+            .in('clinic_id', clinicIds)
+            .gte('appointment_date', startDate)
+            .lte('appointment_date', endDate)
+        : Promise.resolve({ data: [] }),
+      supabase.from('profiles').select('id, full_name, role'),
     ]);
 
     const loadedRooms = roomsData || [];
@@ -136,6 +152,13 @@ export default function EfficiencyDashboard({
     setDevices(loadedDevices);
     setClosures(closuresData || []);
     setAppointments(apptsData || []);
+    setClinicalRows(clinicalApptsData || []);
+
+    const pMap = {};
+    (profilesData || []).forEach((p) => {
+      pMap[p.id] = p;
+    });
+    setProfilesById(pMap);
 
     const roomIds = loadedRooms.map((r) => r.id);
     const [{ data: rdData }, { data: matData }] = await Promise.all([
@@ -267,7 +290,9 @@ export default function EfficiencyDashboard({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <h2 style={{ margin: 0, fontSize: 20 }}>
-                {isCEO ? `Efficientamento & Dotazioni — ${departmentName}` : `Efficientamento — ${departmentName}`}
+                {isCEO
+                  ? `Efficientamento & Dotazioni — ${departmentName}`
+                  : `Efficientamento — ${departmentName}`}
               </h2>
               <span
                 className="tag"
@@ -276,13 +301,13 @@ export default function EfficiencyDashboard({
                   color: '#facc15',
                 }}
               >
-                {isCEO ? 'CEO • Accesso Completo' : 'Primario • Saturazione & Stanze'}
+                {isCEO ? 'CEO • Accesso Completo' : 'Primario • Saturazione, Medici & Stanze'}
               </span>
             </div>
             <p className="up-muted" style={{ fontSize: 13, margin: '4px 0 0' }}>
               {isCEO
-                ? 'Saturazione ambulatori, mappa termica stanze, simulazione What-If, matrice presidi e inventario apparecchiature.'
-                : 'Analisi di saturazione ambulatori, frequenza overbooking e mappa termica di occupazione delle stanze.'}
+                ? 'Saturazione ambulatori, produttività medici, tempi medi di refertazione, mappa termica stanze, What-If e dotazioni.'
+                : 'Analisi di saturazione ambulatori, produttività medici, tempi medi di visita/refertazione e occupazione stanze.'}
             </p>
           </div>
 
@@ -377,7 +402,10 @@ export default function EfficiencyDashboard({
               fontSize: 17,
               fontWeight: 800,
               marginTop: 8,
-              color: kpis.mostCritical && kpis.mostCritical.saturationPct > 95 ? '#fca5a5' : '#facc15',
+              color:
+                kpis.mostCritical && kpis.mostCritical.saturationPct > 95
+                  ? '#fca5a5'
+                  : '#facc15',
             }}
           >
             {loading ? '...' : kpis.mostCritical ? kpis.mostCritical.clinic.name : '—'}
@@ -440,10 +468,18 @@ export default function EfficiencyDashboard({
 
         <button
           type="button"
+          className={`up-btn ${effectiveTab === 'doctors' ? 'primary' : 'outline'}`}
+          onClick={() => setSubTab('doctors')}
+        >
+          2. Produttività Medici & Tempi
+        </button>
+
+        <button
+          type="button"
           className={`up-btn ${effectiveTab === 'heatmap' ? 'primary' : 'outline'}`}
           onClick={() => setSubTab('heatmap')}
         >
-          2. Mappa Termica Stanze
+          3. Mappa Termica Stanze
         </button>
 
         {isCEO && (
@@ -452,7 +488,7 @@ export default function EfficiencyDashboard({
             className={`up-btn ${effectiveTab === 'matrix' ? 'primary' : 'outline'}`}
             onClick={() => setSubTab('matrix')}
           >
-            3. Matrice Prestazioni × Presidi/Device
+            4. Matrice Prestazioni × Presidi/Device
           </button>
         )}
 
@@ -462,7 +498,7 @@ export default function EfficiencyDashboard({
             className={`up-btn ${effectiveTab === 'inventory' ? 'primary' : 'outline'}`}
             onClick={() => setSubTab('inventory')}
           >
-            4. Inventario Apparecchiature & Arredi ({devices.length})
+            5. Inventario Apparecchiature & Arredi ({devices.length})
           </button>
         )}
       </div>
@@ -590,10 +626,19 @@ export default function EfficiencyDashboard({
         </div>
       )}
 
-      {/* VISTA 2: MAPPA TERMICA STANZE (VISIBILE A CEO E PRIMARI) */}
+      {/* VISTA 2: PRODUTTIVITA' MEDICI & TEMPI MEDI REFERTAZIONE */}
+      {effectiveTab === 'doctors' && (
+        <EfficiencyDoctorsPanel
+          clinicalRows={clinicalRows}
+          profilesById={profilesById}
+          clinics={clinics}
+        />
+      )}
+
+      {/* VISTA 3: MAPPA TERMICA STANZE (VISIBILE A CEO E PRIMARI) */}
       {effectiveTab === 'heatmap' && <EfficiencyHeatmap heatmap={heatmap} />}
 
-      {/* VISTA 3: MATRICE PRESTAZIONI x PRESIDI (SOLO CEO) */}
+      {/* VISTA 4: MATRICE PRESTAZIONI x PRESIDI (SOLO CEO) */}
       {isCEO && effectiveTab === 'matrix' && (
         <EfficiencyMatrix
           departmentId={departmentId}
@@ -607,7 +652,7 @@ export default function EfficiencyDashboard({
         />
       )}
 
-      {/* VISTA 4: INVENTARIO APPARECCHIATURE & ARREDI (SOLO CEO) */}
+      {/* VISTA 5: INVENTARIO APPARECCHIATURE & ARREDI (SOLO CEO) */}
       {isCEO && effectiveTab === 'inventory' && (
         <EfficiencyEquipmentInventory
           departmentId={departmentId}
