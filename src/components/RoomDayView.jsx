@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { formatDateISO, formatDateIT } from '../engine/scheduling';
+import RescheduleModal from './RescheduleModal';
 
 export default function RoomDayView({
   room,
@@ -12,13 +13,15 @@ export default function RoomDayView({
 }) {
   const [selectedDate, setSelectedDate] = useState(initialDate || formatDateISO(new Date()));
   const [appointments, setAppointments] = useState([]);
+  const [allDeptClinics, setAllDeptClinics] = useState(room?.clinics || []);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState(null);
 
   const [pendingAction, setPendingAction] = useState(null);
   const [savingAction, setSavingAction] = useState(false);
+  const [rescheduleAppt, setRescheduleAppt] = useState(null);
 
-  const isCEO = profile?.role === 'CEO';
+  const isCEO = profile?.role === 'CEO' || profile?.role === 'Admin';
   const isNurseMaster = profile?.role === 'Infermiere Master';
   const canInsertWalkIn = isCEO || isNurseMaster;
   const canDeleteAppt = isCEO || isNurseMaster || profile?.role === 'Medico Master';
@@ -26,6 +29,24 @@ export default function RoomDayView({
   useEffect(() => {
     if (initialDate) setSelectedDate(initialDate);
   }, [initialDate]);
+
+  useEffect(() => {
+    const deptId = room?.clinics?.[0]?.department_id || profile?.department_id;
+    if (!deptId) {
+      setAllDeptClinics(room?.clinics || []);
+      return;
+    }
+    supabase
+      .from('clinics')
+      .select('*')
+      .eq('department_id', deptId)
+      .eq('active', true)
+      .order('grid_position', { ascending: true })
+      .then(({ data }) => {
+        if (data && data.length > 0) setAllDeptClinics(data);
+        else setAllDeptClinics(room?.clinics || []);
+      });
+  }, [room, profile]);
 
   useEffect(() => {
     loadAppointments();
@@ -156,6 +177,18 @@ export default function RoomDayView({
 
   return (
     <div>
+      {rescheduleAppt && (
+        <RescheduleModal
+          appointment={rescheduleAppt}
+          clinics={allDeptClinics}
+          onClose={() => setRescheduleAppt(null)}
+          onRescheduled={() => {
+            loadAppointments(false);
+            if (onRefreshData) onRefreshData();
+          }}
+        />
+      )}
+
       <div className="up-card" style={{ borderTop: `5px solid ${room.color || '#2563eb'}` }}>
         <div className="patient-header" style={{ marginBottom: 12 }}>
           <div>
@@ -262,13 +295,30 @@ export default function RoomDayView({
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   <div className="patient-tags">
                     {isInVisit && <span className="tag done">In visita</span>}
                     {isArrived && <span className="tag warn">Arrivato</span>}
                     {appt.is_extra_slot && <span className="tag extra">EXTRA</span>}
                     {appt.missing_impegnativa && <span className="tag warn">No impegnativa</span>}
                   </div>
+
+                  {/* Comando Sposta appuntamento */}
+                  <button
+                    type="button"
+                    className="followup-pill-btn"
+                    style={{
+                      borderColor: 'rgba(96, 165, 250, 0.65)',
+                      color: '#93c5fd',
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRescheduleAppt(appt);
+                    }}
+                    title="Sposta questo appuntamento ad un'altra data o orario"
+                  >
+                    ⇄ Sposta
+                  </button>
 
                   {/* Comando discreto Controllo: eredita il paziente e manda a tutte le prestazioni */}
                   <button
@@ -328,6 +378,19 @@ export default function RoomDayView({
 
                   {!isPendingThis ? (
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="up-btn outline"
+                        style={{
+                          flex: 1,
+                          fontSize: 13,
+                          borderColor: 'rgba(96, 165, 250, 0.65)',
+                          color: '#93c5fd',
+                        }}
+                        onClick={() => setRescheduleAppt(appt)}
+                      >
+                        ⇄ Sposta data / ora
+                      </button>
                       <button
                         type="button"
                         className={`up-btn ${appt.scheduled ? 'primary' : 'outline'}`}
