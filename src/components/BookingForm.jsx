@@ -1,5 +1,5 @@
 import { PATHWAYS } from '../engine/pathwaysConfig';
-import { FOLLOWUP_PRESETS } from '../engine/followupWindow';
+import { FOLLOWUP_PRESETS, isGenoaHolidayDate } from '../engine/followupWindow';
 
 const inputStyle = {
   width: '100%',
@@ -13,8 +13,28 @@ const inputStyle = {
   marginBottom: '10px',
 };
 
+function getTodayISO() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export default function BookingForm({ formData, onChange }) {
   const update = (field, value) => onChange({ ...formData, [field]: value });
+
+  const isCustomSelected = formData.presetId === 'custom';
+  const customHolidayWarning = (() => {
+    if (!isCustomSelected || !formData.customDate) return null;
+    const [y, m, d] = formData.customDate.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    if (dt.getDay() === 0) return 'La data scelta cade di domenica (ambulatori chiusi).';
+    if (isGenoaHolidayDate(dt)) {
+      return 'Ambulatori chiusi: festività nazionale o Santo Patrono di Genova (24 giugno).';
+    }
+    return null;
+  })();
 
   return (
     <section style={{ padding: '16px' }}>
@@ -60,7 +80,17 @@ export default function BookingForm({ formData, onChange }) {
             <button
               key={preset.id}
               type="button"
-              onClick={() => update('presetId', preset.id)}
+              onClick={() => {
+                if (preset.isCustomDate && !formData.customDate) {
+                  onChange({
+                    ...formData,
+                    presetId: preset.id,
+                    customDate: getTodayISO(),
+                  });
+                } else {
+                  update('presetId', preset.id);
+                }
+              }}
               style={{
                 flex: '1 1 30%',
                 minHeight: '44px',
@@ -77,6 +107,42 @@ export default function BookingForm({ formData, onChange }) {
           );
         })}
       </div>
+
+      {isCustomSelected && (
+        <div style={{ marginTop: '12px' }}>
+          <label
+            style={{
+              display: 'block',
+              fontSize: '13px',
+              marginBottom: '6px',
+              color: 'var(--text-secondary, #a1a1aa)',
+            }}
+          >
+            Scegli la data libera in agenda:
+          </label>
+          <input
+            type="date"
+            min={getTodayISO()}
+            value={formData.customDate || ''}
+            onChange={(e) => update('customDate', e.target.value)}
+            style={inputStyle}
+          />
+          {customHolidayWarning && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(220, 38, 38, 0.15)',
+                border: '1px solid rgba(248, 113, 113, 0.5)',
+                color: '#fca5a5',
+                fontSize: '13px',
+              }}
+            >
+              {customHolidayWarning}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
