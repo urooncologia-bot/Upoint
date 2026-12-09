@@ -8,11 +8,43 @@
     <!-- Configurazione App (PWA) per Android e iPhone -->
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
-    <meta name="theme-color" content="#000000" />
+    <link id="apple-touch-icon-link" rel="apple-touch-icon" href="/icon.svg" />
+    <meta name="theme-color" content="#08080a" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Upoint" />
+
+    <script>
+      // Genera un'icona PNG 180x180 al volo per iPhone/iPad (che non accettano SVG come apple-touch-icon)
+      (function () {
+        try {
+          var c = document.createElement('canvas');
+          c.width = 180;
+          c.height = 180;
+          var ctx = c.getContext('2d');
+          ctx.fillStyle = '#08080a';
+          ctx.fillRect(0, 0, 180, 180);
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(10, 10, 160, 160);
+          ctx.fillStyle = '#facc15';
+          ctx.font = '900 112px -apple-system, BlinkMacSystemFont, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('U', 90, 96);
+          var link = document.getElementById('apple-touch-icon-link');
+          if (link) link.href = c.toDataURL('image/png');
+        } catch (e) {}
+      })();
+
+      // Registra il Service Worker per rendere Upoint una vera PWA con supporto notifiche
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('/sw.js').catch(function () {});
+        });
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
