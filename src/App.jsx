@@ -11,6 +11,7 @@ import WaitingRoomDisplay from './components/WaitingRoomDisplay';
 import AdminPanel from './components/AdminPanel';
 import AlertsView from './components/AlertsView';
 import DayOverview from './components/DayOverview';
+import AgendaCsvImport from './components/AgendaCsvImport';
 import EfficiencyDashboard from './components/efficiency/EfficiencyDashboard';
 import './styles/upoint.css';
 
@@ -30,7 +31,7 @@ export default function App() {
   const [myAlerts, setMyAlerts] = useState([]);
   const [supervisionAlertsCount, setSupervisionAlertsCount] = useState(0);
 
-  // 'home' | 'agenda' | 'reception' | 'display' | 'queue' | 'alerts' | 'efficiency' | 'admin' | 'profile'
+  // 'home' | 'agenda' | 'import_csv' | 'reception' | 'display' | 'queue' | 'alerts' | 'efficiency' | 'admin' | 'profile'
   const [activeTab, setActiveTab] = useState('home');
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [selectedRoomDate, setSelectedRoomDate] = useState(null);
@@ -363,13 +364,16 @@ export default function App() {
     return <Login />;
   }
 
-  const isCEO = profile.role === 'CEO';
+  const isCEO = profile.role === 'CEO' || profile.role === 'Admin';
   const isPrimario = Boolean(profile.can_efficiency);
   const isNurseMaster = profile.role === 'Infermiere Master';
   const isCoordinator =
     Boolean(profile.is_coordinator) &&
     ['Infermiere', 'Infermiere Master'].includes(profile.role);
-  const isDoctorRole = ['CEO', 'Medico Master', 'Medico'].includes(profile.role);
+  const isDoctorRole = ['CEO', 'Admin', 'Medico Master', 'Medico'].includes(profile.role);
+
+  // Importazione CSV riservata esclusivamente agli utenti Master (Admin/CEO, Medico Master, Infermiere Master)
+  const canImportCsv = ['CEO', 'Admin', 'Medico Master', 'Infermiere Master'].includes(profile.role);
 
   const canManageClinics =
     isCEO ||
@@ -409,6 +413,7 @@ export default function App() {
   function openTab(tab) {
     if (tab === 'efficiency' && !canAccessEfficiency) return;
     if (tab === 'admin' && !canManageClinics) return;
+    if (tab === 'import_csv' && !canImportCsv) return;
     if (tab === 'reception' && !canSeeReception) return;
     if (tab === 'display' && !isCEO) return;
 
@@ -570,7 +575,7 @@ export default function App() {
           )}
         </div>
 
-        {/* DESTRA: + Prenota, Agenda (con icona gialla sempre visibile), Icone Tablet/PC e Profilo */}
+        {/* DESTRA: + Prenota, Agenda (con icona gialla sempre visibile), Importa CSV (solo Master), Icone Tablet/PC e Profilo */}
         <div className="up-topbar-right">
           <button
             type="button"
@@ -615,6 +620,25 @@ export default function App() {
             </span>
             <span>Agenda</span>
           </button>
+
+          {/* Importa CSV da vecchio gestionale — SOLO Utenti Master (PC/Tablet) */}
+          {canImportCsv && (
+            <button
+              type="button"
+              className={`up-icon-btn desktop-tablet-only ${
+                activeTab === 'import_csv' && !selectedRoom && !bookingContext ? 'active' : ''
+              }`}
+              onClick={() => openTab('import_csv')}
+              title="Importa Agenda da CSV (Solo Master)"
+              aria-label="Importa Agenda CSV"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+            </button>
+          )}
 
           {/* Efficientamento (Grafico con freccia in alto) — SOLO Tablet e PC */}
           {canAccessEfficiency && (
@@ -764,6 +788,14 @@ export default function App() {
             mode="agenda"
             clinics={clinics}
             onOpenClinicAtDate={openClinicAtDate}
+          />
+        ) : activeTab === 'import_csv' && canImportCsv ? (
+          <AgendaCsvImport
+            clinics={clinics}
+            profile={profile}
+            departmentName={activeDept?.name || 'Reparto'}
+            onImported={() => refreshDepartmentData()}
+            onClose={() => openTab('agenda')}
           />
         ) : activeTab === 'queue' ? (
           <div>
