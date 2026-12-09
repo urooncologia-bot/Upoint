@@ -38,7 +38,6 @@ function parseFlexibleDate(raw) {
   const val = String(raw || '').trim();
   if (!val) return null;
 
-  // Formato ISO: YYYY-MM-DD
   let m = val.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
   if (m) {
     const y = Number(m[1]);
@@ -54,7 +53,6 @@ function parseFlexibleDate(raw) {
     return null;
   }
 
-  // Formato Italiano: DD/MM/YYYY o DD-MM-YYYY
   m = val.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
   if (m) {
     const d = Number(m[1]);
@@ -119,21 +117,28 @@ export function parseAgendaCsvText(csvText, clinics = [], defaultClinicId = '') 
     };
   }
 
-  // Rileva automaticamente il separatore (; per Excel italiano oppure ,)
   const semiCount = (rawLines[0].match(/;/g) || []).length;
   const commaCount = (rawLines[0].match(/,/g) || []).length;
   const delimiter = semiCount >= commaCount ? ';' : ',';
 
   const headers = splitCsvLine(rawLines[0], delimiter).map(normalizeHeader);
 
-  const findCol = (aliases) =>
-    headers.findIndex((h) => aliases.some((alias) => h === alias || h.includes(alias)));
+  const findExactCol = (aliases) => headers.findIndex((h) => aliases.includes(h));
+  const findCol = (aliases, excludeAliases = []) => {
+    const exact = findExactCol(aliases);
+    if (exact !== -1) return exact;
+    return headers.findIndex(
+      (h) =>
+        !excludeAliases.some((ex) => h.includes(ex)) &&
+        aliases.some((alias) => h.includes(alias))
+    );
+  };
 
-  const colDate = findCol(['data', 'date', 'giorno', 'dataappuntamento']);
+  const colDate = findCol(['data', 'date', 'giorno', 'dataappuntamento'], ['nascita']);
   const colTime = findCol(['ora', 'orario', 'time', 'inizio']);
   const colClinic = findCol(['ambulatorio', 'prestazione', 'visita', 'clinic', 'servizio']);
   const colLast = findCol(['cognome', 'lastname', 'surname']);
-  const colFirst = findCol(['nome', 'firstname', 'name']);
+  const colFirst = findCol(['nome', 'firstname', 'name'], ['cognome', 'lastname', 'surname']);
   const colFullName = findCol(['paziente', 'nominativo', 'patient']);
   const colDob = findCol(['datanascita', 'nascita', 'dob', 'birthdate']);
   const colPhone = findCol(['telefono', 'cellulare', 'tel', 'phone']);
