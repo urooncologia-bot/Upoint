@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { formatDateISO, formatDateIT } from '../engine/scheduling';
+import { printPatientReminderA4, printRoomDayListA4 } from '../engine/printA4';
 import RescheduleModal from './RescheduleModal';
 
 function formatDurationMinutes(startIso, endIso) {
@@ -105,7 +106,6 @@ export default function RoomDayView({
     setSavingAction(true);
     const nowIso = new Date().toISOString();
 
-    // Se c'era un altro paziente ancora "in_visit" nella stessa stanza, lo chiude automaticamente con ora attuale
     const stillOpenInRoom = appointments.filter(
       (a) => a.id !== appt.id && a.visit_status === 'in_visit'
     );
@@ -316,7 +316,7 @@ export default function RoomDayView({
       )}
 
       <div className="up-card" style={{ borderTop: `5px solid ${room.color || '#2563eb'}` }}>
-        <div className="patient-header" style={{ marginBottom: 12 }}>
+        <div className="patient-header" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
           <div>
             <h3 style={{ margin: 0 }}>{room.name}</h3>
             <span className="up-muted">
@@ -326,16 +326,34 @@ export default function RoomDayView({
             </span>
           </div>
 
-          {canInsertWalkIn && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="up-btn danger"
-              onClick={() => onOpenWalkIn(room)}
+              className="up-btn outline"
+              onClick={() =>
+                printRoomDayListA4({
+                  roomName: room.name,
+                  dateISO: selectedDate,
+                  appointments,
+                })
+              }
               style={{ padding: '8px 12px', fontSize: 13 }}
+              title="Stampa su foglio A4 l'elenco pazienti della giornata"
             >
-              + Inserimento Estemporaneo
+              🖨️ Stampa Lista A4
             </button>
-          )}
+
+            {canInsertWalkIn && (
+              <button
+                type="button"
+                className="up-btn danger"
+                onClick={() => onOpenWalkIn(room)}
+                style={{ padding: '8px 12px', fontSize: 13 }}
+              >
+                + Inserimento Estemporaneo
+              </button>
+            )}
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -627,6 +645,29 @@ export default function RoomDayView({
 
                   {!isPendingThis ? (
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="up-btn outline"
+                        style={{
+                          flex: 1,
+                          fontSize: 13,
+                          borderColor: 'rgba(250, 204, 21, 0.5)',
+                          color: '#fde047',
+                        }}
+                        onClick={() =>
+                          printPatientReminderA4({
+                            patientName: `${appt.patient_last_name} ${appt.patient_first_name}`,
+                            patientDob: appt.patient_dob || '',
+                            clinicName: activityName,
+                            roomName: room.name,
+                            appointmentDateISO: appt.appointment_date,
+                            appointmentTime: appt.appointment_time,
+                            notes: appt.notes || '',
+                          })
+                        }
+                      >
+                        🖨️ Promemoria A4
+                      </button>
                       <button
                         type="button"
                         className="up-btn outline"
