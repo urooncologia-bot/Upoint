@@ -1,11 +1,67 @@
 export const PRIORITIES = [
-  { code: '24h', label: 'Entro 24 ore', days: 1, color: '#dc2626', textColor: '#ffffff', strict: true },
-  { code: '7d',  label: '7 giorni',     days: 7, color: '#ea580c', textColor: '#ffffff', strict: false },
-  { code: '30d', label: '30 giorni',    days: 30, color: '#eab308', textColor: '#111827', strict: false },
-  { code: '3m',  label: '3 mesi',       days: 90, color: '#16a34a', textColor: '#ffffff', strict: false },
-  { code: '6m',  label: '6 mesi',       days: 180, color: '#2563eb', textColor: '#ffffff', strict: false },
-  { code: '1y',  label: '1 anno',       days: 365, color: '#f8fafc', textColor: '#111827', strict: false, border: true },
+  { code: '24h',    label: 'Entro 24 ore',    days: 1,    color: '#dc2626', textColor: '#ffffff', strict: true },
+  { code: '7d',     label: '7 giorni',        days: 7,    color: '#ea580c', textColor: '#ffffff', strict: false },
+  { code: '15d',    label: '15 giorni',       days: 15,   color: '#f59e0b', textColor: '#111827', strict: false },
+  { code: '30d',    label: '30 giorni',       days: 30,   color: '#eab308', textColor: '#111827', strict: false },
+  { code: '3m',     label: '90 giorni',       days: 90,   color: '#16a34a', textColor: '#ffffff', strict: false },
+  { code: '6m',     label: '180 giorni',      days: 180,  color: '#2563eb', textColor: '#ffffff', strict: false },
+  { code: '1y',     label: '365 giorni',      days: 365,  color: '#f8fafc', textColor: '#111827', strict: false, border: true },
+  { code: 'custom', label: 'Scegli da agenda', days: null, color: '#7c3aed', textColor: '#ffffff', strict: false, isCustomDate: true },
 ];
+
+// Festività nazionali italiane fisse + Santo Patrono di Genova (24 giugno - San Giovanni Battista)
+const GENOA_FIXED_HOLIDAYS = new Set([
+  '01-01', // Capodanno
+  '01-06', // Epifania
+  '04-25', // Festa della Liberazione
+  '05-01', // Festa dei Lavoratori
+  '06-02', // Festa della Repubblica
+  '06-24', // San Giovanni Battista (Santo Patrono di Genova)
+  '08-15', // Ferragosto / Assunzione
+  '11-01', // Ognissanti
+  '12-08', // Immacolata Concezione
+  '12-25', // Natale
+  '12-26', // Santo Stefano
+]);
+
+function getEasterSunday(year) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
+
+export function isGenoaHoliday(date) {
+  const year = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mmdd = `${mm}-${dd}`;
+
+  if (GENOA_FIXED_HOLIDAYS.has(mmdd)) return true;
+
+  // Pasqua e Lunedì dell'Angelo (Pasquetta)
+  const easter = getEasterSunday(year);
+  const easterMonday = new Date(easter);
+  easterMonday.setDate(easter.getDate() + 1);
+
+  const iso = formatDateISO(date);
+  if (iso === formatDateISO(easter) || iso === formatDateISO(easterMonday)) {
+    return true;
+  }
+
+  return false;
+}
 
 export function formatDateISO(date) {
   const y = date.getFullYear();
@@ -41,20 +97,76 @@ export function generateTimeSlots(startTime, endTime, durationMin) {
   return slots;
 }
 
-export function findAvailableDates({ clinic, priorityCode, closures = [], appointments = [] }) {
-  const priority = PRIORITIES.find((p) => p.code === priorityCode) || PRIORITIES[2];
+export function getSlotsForSpecificDate({
+  clinic,
+  dateISO,
+  closures = [],
+  appointments = [],
+}) {
+  if (!clinic || !dateISO) {
+    return { isOpen: false, reason: 'Data non selezionata', freeSlots: [], extraTime: null };
+  }
+
+  const [y, m, d] = dateISO.split('-').map(Number);
+  const dateObj = new Date(y, m - 1, d);
+  const weekday = getIsoWeekday(dateObj);
+  const closureSet = new Set(closures.map((c) => c.closure_date));
+
+  if (isGenoaHoliday(dateObj)) {
+    return {
+      isOpen: false,
+      reason: 'Ambulatorio chiuso per festività nazionale o Santo Patrono di Genova (24 giugno).',
+      freeSlots: [],
+      extraTime: null,
+    };
+  }
+
+  if (closureSet.has(dateISO)) {
+    return {
+      isOpen: false,
+      reason: 'Ambulatorio chiuso in questa data.',
+      freeSlots: [],
+      extraTime: null,
+    };
+  }
+
+  if (!clinic.open_days.includes(weekday)) {
+    return {
+      isOpen: false,
+      reason: 'Questo ambulatorio non è attivo nel giorno della settimana selezionato.',
+      freeSlots: [],
+      extraTime: null,
+    };
+  }
+
+  const dailySlots = generateTimeSlots(clinic.start_time, clinic.end_time, clinic.slot_duration);
+  const taken = new Set(
+    appointments
+      .filter((a) => a.appointment_date === dateISO)
+      .map((a) => a.appointment_time.slice(0, 5))
+  );
+  const freeSlots = dailySlots.filter((s) => !taken.has(s));
+
+  return {
+    isOpen: true,
+    reason: null,
+    freeSlots,
+    firstSlot: freeSlots[0] || null,
+    totalFree: freeSlots.length,
+    extraTime: clinic.end_time.slice(0, 5),
+  };
+}
+
+export function findAvailableDates({
+  clinic,
+  priorityCode,
+  customDateISO = null,
+  closures = [],
+  appointments = [],
+}) {
+  const priority = PRIORITIES.find((p) => p.code === priorityCode) || PRIORITIES[3];
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-
-  let minOffset, maxOffset;
-  if (priority.strict) {
-    minOffset = 0;
-    maxOffset = 1;
-  } else {
-    const margin = Math.max(1, Math.round(priority.days * 0.1));
-    minOffset = Math.max(1, priority.days - margin);
-    maxOffset = priority.days + margin;
-  }
 
   const closureSet = new Set(closures.map((c) => c.closure_date));
   const dailySlots = generateTimeSlots(clinic.start_time, clinic.end_time, clinic.slot_duration);
@@ -65,7 +177,75 @@ export function findAvailableDates({ clinic, priorityCode, closures = [], appoin
     bookedByDate[a.appointment_date].add(a.appointment_time.slice(0, 5));
   });
 
-  const inWindow = [];
+  const isClinicClosedOnDate = (dateObj, isoStr) => {
+    const weekday = getIsoWeekday(dateObj);
+    if (!clinic.open_days.includes(weekday)) return true;
+    if (closureSet.has(isoStr)) return true;
+    if (isGenoaHoliday(dateObj)) return true;
+    return false;
+  };
+
+  // Modalità "Scegli da agenda" (data libera scelta dall'operatore)
+  if (priority.isCustomDate) {
+    if (!customDateISO) {
+      return {
+        inWindow: [],
+        idealDateISO: null,
+        firstAvailableAfter: null,
+        firstOpenDateInWindow: null,
+        windowRange: { minOffset: 0, maxOffset: 0, targetOffset: null },
+        customStatus: null,
+      };
+    }
+
+    const customStatus = getSlotsForSpecificDate({
+      clinic,
+      dateISO: customDateISO,
+      closures,
+      appointments,
+    });
+
+    const inWindow =
+      customStatus.isOpen && customStatus.freeSlots.length > 0
+        ? [
+            {
+              date: customDateISO,
+              offsetDays: null,
+              distanceFromTarget: 0,
+              isExactTarget: true,
+              isRecommended: true,
+              freeSlots: customStatus.freeSlots,
+              firstSlot: customStatus.firstSlot,
+              totalFree: customStatus.totalFree,
+            },
+          ]
+        : [];
+
+    return {
+      inWindow,
+      idealDateISO: customDateISO,
+      firstAvailableAfter: null,
+      firstOpenDateInWindow: customStatus.isOpen
+        ? { date: customDateISO, extraTime: customStatus.extraTime }
+        : null,
+      windowRange: { minOffset: 0, maxOffset: 0, targetOffset: null },
+      customStatus,
+    };
+  }
+
+  let minOffset, maxOffset;
+  if (priority.strict) {
+    minOffset = 0;
+    maxOffset = 1;
+  } else {
+    // Finestra di tolleranza +/- 20% rispetto ai giorni richiesti
+    const margin = Math.max(1, Math.round(priority.days * 0.2));
+    minOffset = Math.max(1, priority.days - margin);
+    maxOffset = priority.days + margin;
+  }
+
+  const targetOffset = priority.days;
+  const inWindowRaw = [];
   let firstAvailableAfter = null;
   const scanLimit = maxOffset + 60;
 
@@ -73,21 +253,41 @@ export function findAvailableDates({ clinic, priorityCode, closures = [], appoin
     const d = new Date(today);
     d.setDate(today.getDate() + offset);
     const iso = formatDateISO(d);
-    const weekday = getIsoWeekday(d);
 
-    if (!clinic.open_days.includes(weekday) || closureSet.has(iso)) continue;
+    if (isClinicClosedOnDate(d, iso)) continue;
 
     const taken = bookedByDate[iso] || new Set();
     const freeSlots = dailySlots.filter((s) => !taken.has(s));
 
     if (freeSlots.length > 0) {
-      const entry = { date: iso, freeSlots, firstSlot: freeSlots[0], totalFree: freeSlots.length };
+      const distanceFromTarget = Math.abs(offset - targetOffset);
+      const entry = {
+        date: iso,
+        offsetDays: offset,
+        distanceFromTarget,
+        isExactTarget: offset === targetOffset,
+        freeSlots,
+        firstSlot: freeSlots[0],
+        totalFree: freeSlots.length,
+      };
       if (offset <= maxOffset) {
-        inWindow.push(entry);
+        inWindowRaw.push(entry);
       } else if (!firstAvailableAfter) {
         firstAvailableAfter = entry;
       }
     }
+  }
+
+  // Ordina le date nella finestra +/- 20% partendo dalla più vicina alla data ideale
+  const inWindow = [...inWindowRaw].sort((a, b) => {
+    if (a.distanceFromTarget !== b.distanceFromTarget) {
+      return a.distanceFromTarget - b.distanceFromTarget;
+    }
+    return a.offsetDays - b.offsetDays;
+  });
+
+  if (inWindow.length > 0) {
+    inWindow[0].isRecommended = true;
   }
 
   let firstOpenDateInWindow = null;
@@ -95,16 +295,21 @@ export function findAvailableDates({ clinic, priorityCode, closures = [], appoin
     const d = new Date(today);
     d.setDate(today.getDate() + offset);
     const iso = formatDateISO(d);
-    if (clinic.open_days.includes(getIsoWeekday(d)) && !closureSet.has(iso)) {
+    if (!isClinicClosedOnDate(d, iso)) {
       firstOpenDateInWindow = { date: iso, extraTime: clinic.end_time.slice(0, 5) };
       break;
     }
   }
 
+  const targetDateObj = new Date(today);
+  targetDateObj.setDate(today.getDate() + targetOffset);
+
   return {
     inWindow,
+    idealDateISO: formatDateISO(targetDateObj),
     firstAvailableAfter,
     firstOpenDateInWindow,
-    windowRange: { minOffset, maxOffset },
+    windowRange: { minOffset, maxOffset, targetOffset },
+    customStatus: null,
   };
 }
