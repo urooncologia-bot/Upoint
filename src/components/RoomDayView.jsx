@@ -85,7 +85,7 @@ export default function RoomDayView({
 
     const { data } = await supabase
       .from('appointments')
-      .select('*, clinics(id, name, color)')
+      .select('*, clinics(id, name, color, patient_instructions, booking_contact_info)')
       .in('clinic_id', room.clinicIds)
       .eq('appointment_date', selectedDate)
       .order('appointment_time', { ascending: true });
@@ -674,6 +674,8 @@ export default function RoomDayView({
                             appointmentDateISO: appt.appointment_date,
                             appointmentTime: appt.appointment_time,
                             notes: appt.notes || '',
+                            patientInstructions: appt.clinics?.patient_instructions || '',
+                            bookingContactInfo: appt.clinics?.booking_contact_info || '',
                           })
                         }
                       >
