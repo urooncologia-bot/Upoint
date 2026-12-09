@@ -5,6 +5,7 @@ import {
   formatDateIT,
   getSlotsForSpecificDate,
 } from '../engine/scheduling';
+import { printPatientReminderA4 } from '../engine/printA4';
 
 export default function RescheduleModal({
   appointment,
@@ -113,11 +114,15 @@ export default function RescheduleModal({
 
     setSuccessReceipt({
       patient: `${appointment.patient_last_name} ${appointment.patient_first_name}`,
+      patientDob: appointment.patient_dob || '',
       oldDateIT: formatDateIT(appointment.appointment_date),
       oldTime: String(appointment.appointment_time || '').slice(0, 5),
       newClinicName: selectedClinic.name,
+      newRoomName: selectedClinic.rooms?.name || '',
+      newDateISO: newDate,
       newDateIT: formatDateIT(newDate),
       newTime: chosenTime,
+      notes: appointment.notes || '',
       isExtra: chosenIsExtra,
     });
   }
@@ -223,16 +228,36 @@ export default function RescheduleModal({
               </div>
             </div>
 
-            <button
-              type="button"
-              className="up-btn primary full"
-              onClick={() => {
-                if (onRescheduled) onRescheduled();
-                onClose();
-              }}
-            >
-              ✓ Chiudi e aggiorna vista
-            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="up-btn gold full"
+                onClick={() =>
+                  printPatientReminderA4({
+                    patientName: successReceipt.patient,
+                    patientDob: successReceipt.patientDob,
+                    clinicName: successReceipt.newClinicName,
+                    roomName: successReceipt.newRoomName,
+                    appointmentDateISO: successReceipt.newDateISO,
+                    appointmentTime: successReceipt.newTime,
+                    notes: successReceipt.notes,
+                  })
+                }
+              >
+                🖨️ Stampa Promemoria A4 per il Paziente
+              </button>
+
+              <button
+                type="button"
+                className="up-btn primary full"
+                onClick={() => {
+                  if (onRescheduled) onRescheduled();
+                  onClose();
+                }}
+              >
+                ✓ Chiudi e aggiorna vista
+              </button>
+            </div>
           </div>
         ) : (
           <div>
