@@ -1,11 +1,14 @@
 {
-  "name": "Upoint - Gestione Ambulatori",
+  "id": "/",
+  "name": "Upoint — Gestione Ambulatori",
   "short_name": "Upoint",
+  "description": "Gestione intelligente di stanze, agende e flussi ambulatoriali",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
-  "orientation": "portrait-primary",
+  "orientation": "any",
+  "background_color": "#08080a",
+  "theme_color": "#08080a",
   "icons": [
     {
       "src": "/icon.svg",
