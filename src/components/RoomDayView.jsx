@@ -277,13 +277,27 @@ export default function RoomDayView({
 
     if (field === 'missing_impegnativa' && newValue && appt.created_by) {
       const activityName = appt.clinics?.name || room.name;
+      const patientFullName = `${appt.patient_last_name} ${appt.patient_first_name}`;
+      const alertMsg = `Devi fare impegnativa per ${activityName} per il sig. ${patientFullName} (visita del ${formatDateIT(appt.appointment_date)})`;
+
       await supabase.from('alerts').insert({
         sender_id: profile.id,
         recipient_id: appt.created_by,
-        patient_name: `${appt.patient_last_name} ${appt.patient_first_name}`,
+        patient_name: patientFullName,
         alert_type: 'Impegnativa mancante',
-        message: `Devi fare impegnativa per ${activityName} per il sig. ${appt.patient_last_name} ${appt.patient_first_name} (visita del ${formatDateIT(appt.appointment_date)})`,
+        message: alertMsg,
       });
+
+      supabase.functions
+        .invoke('send-alert-email', {
+          body: {
+            recipient_id: appt.created_by,
+            patient_name: patientFullName,
+            alert_type: 'Impegnativa mancante',
+            message: alertMsg,
+          },
+        })
+        .catch(() => {});
     }
 
     setPendingAction(null);
@@ -477,7 +491,6 @@ export default function RoomDayView({
                     {appt.missing_impegnativa && <span className="tag warn">No impegnativa</span>}
                   </div>
 
-                  {/* Comando Sposta appuntamento */}
                   {!isCompleted && (
                     <button
                       type="button"
@@ -496,7 +509,6 @@ export default function RoomDayView({
                     </button>
                   )}
 
-                  {/* Comando discreto Controllo: eredita il paziente e manda a tutte le prestazioni */}
                   <button
                     type="button"
                     className="followup-pill-btn"
@@ -533,7 +545,6 @@ export default function RoomDayView({
                     </div>
                   )}
 
-                  {/* AZIONI CLINICHE: CHIAMA IN VISITA / CONCLUDI VISITA + ESITO / ASSENTE */}
                   {!isInVisit && !isCompleted && !isNoShow && (
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button
