@@ -3,6 +3,13 @@ import { supabase } from '../services/supabaseClient';
 import { formatDateISO, formatDateIT } from '../engine/scheduling';
 import RescheduleModal from './RescheduleModal';
 
+function formatDurationMinutes(startIso, endIso) {
+  if (!startIso || !endIso) return null;
+  const diffMs = new Date(endIso).getTime() - new Date(startIso).getTime();
+  if (Number.isNaN(diffMs) || diffMs < 0) return null;
+  return Math.max(1, Math.round(diffMs / 60000));
+}
+
 export default function RoomDayView({
   room,
   profile,
@@ -98,19 +105,125 @@ export default function RoomDayView({
     setSavingAction(true);
     const nowIso = new Date().toISOString();
 
+    // Se c'era un altro paziente ancora "in_visit" nella stessa stanza, lo chiude automaticamente con ora attuale
+    const stillOpenInRoom = appointments.filter(
+      (a) => a.id !== appt.id && a.visit_status === 'in_visit'
+    );
+    if (stillOpenInRoom.length > 0) {
+      const openIds = stillOpenInRoom.map((a) => a.id);
+      await supabase
+        .from('appointments')
+        .update({
+          visit_status: 'completed',
+          completed_at: nowIso,
+          visit_outcome: 'Conclusa (chiamata successivo)',
+        })
+        .in('id', openIds);
+    }
+
     await supabase
       .from('appointments')
       .update({
         visit_status: 'in_visit',
         called_at: nowIso,
+        called_by: profile?.id || null,
+        completed_at: null,
+        visit_outcome: null,
+      })
+      .eq('id', appt.id);
+
+    setAppointments((prev) =>
+      prev.map((a) => {
+        if (a.id === appt.id) {
+          return {
+            ...a,
+            visit_status: 'in_visit',
+            called_at: nowIso,
+            called_by: profile?.id || null,
+            completed_at: null,
+            visit_outcome: null,
+          };
+        }
+        if (a.visit_status === 'in_visit') {
+          return {
+            ...a,
+            visit_status: 'completed',
+            completed_at: nowIso,
+            visit_outcome: 'Conclusa (chiamata successivo)',
+          };
+        }
+        return a;
+      })
+    );
+    setSavingAction(false);
+    if (onRefreshData) onRefreshData();
+  }
+
+  async function handleCompleteVisit(appt, outcomeLabel, openFollowUpAfter = false) {
+    setSavingAction(true);
+    const nowIso = new Date().toISOString();
+    const effectiveCalledAt = appt.called_at || nowIso;
+
+    await supabase
+      .from('appointments')
+      .update({
+        visit_status: 'completed',
+        called_at: effectiveCalledAt,
+        called_by: appt.called_by || profile?.id || null,
+        completed_at: nowIso,
+        visit_outcome: outcomeLabel,
       })
       .eq('id', appt.id);
 
     setAppointments((prev) =>
       prev.map((a) =>
-        a.id === appt.id ? { ...a, visit_status: 'in_visit', called_at: nowIso } : a
+        a.id === appt.id
+          ? {
+              ...a,
+              visit_status: 'completed',
+              called_at: effectiveCalledAt,
+              called_by: appt.called_by || profile?.id || null,
+              completed_at: nowIso,
+              visit_outcome: outcomeLabel,
+            }
+          : a
       )
     );
+    setExpandedId(null);
+    setSavingAction(false);
+    if (onRefreshData) onRefreshData();
+
+    if (openFollowUpAfter && onBookFollowUp) {
+      onBookFollowUp(appt);
+    }
+  }
+
+  async function handleMarkNoShow(appt) {
+    setSavingAction(true);
+    const nowIso = new Date().toISOString();
+
+    await supabase
+      .from('appointments')
+      .update({
+        visit_status: 'no_show',
+        completed_at: nowIso,
+        visit_outcome: 'Assente (No-show)',
+      })
+      .eq('id', appt.id);
+
+    setAppointments((prev) =>
+      prev.map((a) =>
+        a.id === appt.id
+          ? {
+              ...a,
+              visit_status: 'no_show',
+              completed_at: nowIso,
+              visit_outcome: 'Assente (No-show)',
+            }
+          : a
+      )
+    );
+    setExpandedId(null);
     setSavingAction(false);
     if (onRefreshData) onRefreshData();
   }
@@ -124,12 +237,22 @@ export default function RoomDayView({
       .update({
         visit_status: nextStatus,
         called_at: null,
+        completed_at: null,
+        visit_outcome: null,
       })
       .eq('id', appt.id);
 
     setAppointments((prev) =>
       prev.map((a) =>
-        a.id === appt.id ? { ...a, visit_status: nextStatus, called_at: null } : a
+        a.id === appt.id
+          ? {
+              ...a,
+              visit_status: nextStatus,
+              called_at: null,
+              completed_at: null,
+              visit_outcome: null,
+            }
+          : a
       )
     );
     setSavingAction(false);
@@ -175,6 +298,9 @@ export default function RoomDayView({
     if (onRefreshData) onRefreshData();
   }
 
+  const completedCount = appointments.filter((a) => a.visit_status === 'completed').length;
+  const noShowCount = appointments.filter((a) => a.visit_status === 'no_show').length;
+
   return (
     <div>
       {rescheduleAppt && (
@@ -195,6 +321,8 @@ export default function RoomDayView({
             <h3 style={{ margin: 0 }}>{room.name}</h3>
             <span className="up-muted">
               {appointments.length} {appointments.length === 1 ? 'paziente' : 'pazienti'}
+              {completedCount > 0 ? ` • ${completedCount} concluse` : ''}
+              {noShowCount > 0 ? ` • ${noShowCount} assenti` : ''}
             </span>
           </div>
 
@@ -247,8 +375,13 @@ export default function RoomDayView({
           const isPendingThis = pendingAction?.apptId === appt.id;
           const isArrived = appt.visit_status === 'arrived';
           const isInVisit = appt.visit_status === 'in_visit';
+          const isCompleted = appt.visit_status === 'completed';
+          const isNoShow = appt.visit_status === 'no_show';
           const activityColor = appt.clinics?.color || '#ea580c';
           const activityName = appt.clinics?.name || 'Prestazione';
+          const durationMin = isCompleted
+            ? formatDurationMinutes(appt.called_at, appt.completed_at)
+            : null;
 
           return (
             <div
@@ -256,6 +389,10 @@ export default function RoomDayView({
               className={`patient-row ${isArrived ? 'is-arrived' : ''} ${
                 isInVisit ? 'is-in-visit' : ''
               }`}
+              style={{
+                opacity: isCompleted || isNoShow ? 0.68 : 1,
+                borderColor: isNoShow ? 'rgba(239, 68, 68, 0.35)' : undefined,
+              }}
             >
               <div
                 className="patient-header"
@@ -266,7 +403,7 @@ export default function RoomDayView({
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                  {appt.arrival_number ? (
+                  {appt.arrival_number && !isCompleted && !isNoShow ? (
                     <span className={`arrival-number-badge ${isInVisit ? 'green' : ''}`}>
                       N° {appt.arrival_number}
                     </span>
@@ -276,7 +413,11 @@ export default function RoomDayView({
 
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <strong>
+                      <strong
+                        style={{
+                          textDecoration: isNoShow ? 'line-through' : 'none',
+                        }}
+                      >
                         {appt.patient_last_name} {appt.patient_first_name}
                       </strong>
                       <span
@@ -295,30 +436,47 @@ export default function RoomDayView({
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    flexShrink: 0,
+                    flexWrap: 'wrap',
+                    justifyContent: 'flex-end',
+                  }}
+                >
                   <div className="patient-tags">
                     {isInVisit && <span className="tag done">In visita</span>}
                     {isArrived && <span className="tag warn">Arrivato</span>}
+                    {isCompleted && (
+                      <span className="tag done">
+                        ✓ Conclusa{durationMin ? ` (${durationMin} min)` : ''}
+                      </span>
+                    )}
+                    {isNoShow && <span className="tag extra">Assente</span>}
                     {appt.is_extra_slot && <span className="tag extra">EXTRA</span>}
                     {appt.missing_impegnativa && <span className="tag warn">No impegnativa</span>}
                   </div>
 
                   {/* Comando Sposta appuntamento */}
-                  <button
-                    type="button"
-                    className="followup-pill-btn"
-                    style={{
-                      borderColor: 'rgba(96, 165, 250, 0.65)',
-                      color: '#93c5fd',
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setRescheduleAppt(appt);
-                    }}
-                    title="Sposta questo appuntamento ad un'altra data o orario"
-                  >
-                    ⇄ Sposta
-                  </button>
+                  {!isCompleted && (
+                    <button
+                      type="button"
+                      className="followup-pill-btn"
+                      style={{
+                        borderColor: 'rgba(96, 165, 250, 0.65)',
+                        color: '#93c5fd',
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRescheduleAppt(appt);
+                      }}
+                      title="Sposta questo appuntamento ad un'altra data o orario"
+                    >
+                      ⇄ Sposta
+                    </button>
+                  )}
 
                   {/* Comando discreto Controllo: eredita il paziente e manda a tutte le prestazioni */}
                   <button
@@ -345,34 +503,125 @@ export default function RoomDayView({
                     gap: 10,
                   }}
                 >
-                  {(appt.patient_dob || appt.patient_phone) && (
+                  {(appt.patient_dob || appt.patient_phone || appt.visit_outcome) && (
                     <div className="up-muted" style={{ fontSize: 13 }}>
                       {appt.patient_dob && <span>Nato il: {formatDateIT(appt.patient_dob)} </span>}
-                      {appt.patient_phone && <span>• Tel: {appt.patient_phone}</span>}
+                      {appt.patient_phone && <span>• Tel: {appt.patient_phone} </span>}
+                      {appt.visit_outcome && (
+                        <span style={{ color: '#fde047', fontWeight: 600 }}>
+                          • Esito: {appt.visit_outcome}
+                        </span>
+                      )}
                     </div>
                   )}
 
-                  {/* AZIONE PRINCIPALE DI CHIAMATA / RIENTRO IN ATTESA */}
-                  {!isInVisit ? (
-                    <button
-                      type="button"
-                      className="up-btn success full"
-                      disabled={savingAction}
-                      onClick={() => handleCallPatient(appt)}
+                  {/* AZIONI CLINICHE: CHIAMA IN VISITA / CONCLUDI VISITA + ESITO / ASSENTE */}
+                  {!isInVisit && !isCompleted && !isNoShow && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="up-btn success"
+                        style={{ flex: 2, minWidth: 180 }}
+                        disabled={savingAction}
+                        onClick={() => handleCallPatient(appt)}
+                      >
+                        {appt.arrival_number
+                          ? `Chiama in visita (N° ${appt.arrival_number})`
+                          : 'Chiama in visita'}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="up-btn danger"
+                        style={{ flex: 1, minWidth: 130 }}
+                        disabled={savingAction}
+                        onClick={() => handleMarkNoShow(appt)}
+                      >
+                        ✕ Assente (No-show)
+                      </button>
+                    </div>
+                  )}
+
+                  {isInVisit && (
+                    <div
+                      style={{
+                        padding: 10,
+                        borderRadius: 12,
+                        background: 'rgba(34, 197, 94, 0.08)',
+                        border: '1px solid rgba(34, 197, 94, 0.35)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
                     >
-                      {appt.arrival_number
-                        ? `Chiama in visita (N° ${appt.arrival_number})`
-                        : 'Chiama in visita'}
-                    </button>
-                  ) : (
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#86efac' }}>
+                        Concludi visita e registra tempo refertazione:
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="up-btn gold"
+                          style={{ flex: 1, fontSize: 13 }}
+                          disabled={savingAction}
+                          onClick={() =>
+                            handleCompleteVisit(appt, 'Controllo programmato', true)
+                          }
+                        >
+                          ✓ Concludi + Controllo
+                        </button>
+
+                        <button
+                          type="button"
+                          className="up-btn success"
+                          style={{ flex: 1, fontSize: 13 }}
+                          disabled={savingAction}
+                          onClick={() =>
+                            handleCompleteVisit(appt, 'Dimesso / Territorio', false)
+                          }
+                        >
+                          ✓ Concludi (Dimesso)
+                        </button>
+
+                        <button
+                          type="button"
+                          className="up-btn outline"
+                          style={{
+                            flex: 1,
+                            fontSize: 13,
+                            borderColor: 'rgba(250, 204, 21, 0.55)',
+                            color: '#fde047',
+                          }}
+                          disabled={savingAction}
+                          onClick={() =>
+                            handleCompleteVisit(appt, 'Inviato a DMT / Ricovero', false)
+                          }
+                        >
+                          ✓ DMT / Ricovero
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="up-link-btn"
+                        style={{ alignSelf: 'flex-start', fontSize: 12 }}
+                        disabled={savingAction}
+                        onClick={() => handleReturnToWaiting(appt)}
+                      >
+                        ↩ Rimetti in attesa
+                      </button>
+                    </div>
+                  )}
+
+                  {(isCompleted || isNoShow) && (
                     <button
                       type="button"
                       className="up-btn outline full"
-                      style={{ borderColor: '#facc15', color: '#fde047' }}
+                      style={{ borderColor: '#facc15', color: '#fde047', fontSize: 13 }}
                       disabled={savingAction}
                       onClick={() => handleReturnToWaiting(appt)}
                     >
-                      ↩ Rimetti in attesa
+                      ↩ Riapri visita / Rimetti in attesa
                     </button>
                   )}
 
