@@ -2,7 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import UpointLogo from './UpointLogo';
 
-const APP_URL = 'https://upoint-urooncologia.vercel.app/';
+const APP_URL =
+  typeof window !== 'undefined' && window.location?.origin
+    ? `${window.location.origin}/`
+    : 'https://upoint-zeta.vercel.app/';
 
 function detectMobileInstallState() {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
@@ -119,6 +122,15 @@ export default function Login() {
     setLoading(true);
     try {
       const emailToUse = await resolveEmail(identifier);
+
+      if (!emailToUse || emailToUse.endsWith('.local')) {
+        setErrorMsg(
+          'Questo utente non ha un indirizzo email reale associato. Chiedi al Referente di reparto di reimpostare la password.'
+        );
+        setLoading(false);
+        return;
+      }
+
       const { error } = await supabase.auth.resetPasswordForEmail(emailToUse, {
         redirectTo: window.location.origin,
       });
