@@ -5,6 +5,7 @@ import {
   formatDateIT,
   generateTimeSlots,
   isGenoaHoliday,
+  matchesClinicRecurrence,
 } from '../engine/scheduling';
 import RescheduleModal from './RescheduleModal';
 
@@ -227,13 +228,16 @@ export default function DayOverview({ mode = 'today', clinics, onOpenClinicAtDat
         <div>
           {activeClinics.map((clinic) => {
             const list = apptsByClinic[clinic.id] || [];
-            const isOpenDay = !isHolidayGenoa && (clinic.open_days || []).includes(weekday);
+            const isWeekdayMatch = (clinic.open_days || []).includes(weekday);
+            const isRecurrenceMatch = !isHolidayGenoa && matchesClinicRecurrence(clinic, activeDateObj);
+            const isOpenDay = isWeekdayMatch && isRecurrenceMatch;
             const closureReason = isHolidayGenoa
               ? 'Festività / Santo Patrono Genova'
               : closureByClinic[clinic.id];
-            const totalSlots = isOpenDay
-              ? generateTimeSlots(clinic.start_time, clinic.end_time, clinic.slot_duration).length
-              : 0;
+            const totalSlots =
+              isOpenDay && !closureReason
+                ? generateTimeSlots(clinic.start_time, clinic.end_time, clinic.slot_duration).length
+                : 0;
             const freeSlots = Math.max(0, totalSlots - list.length);
 
             return (
@@ -252,8 +256,10 @@ export default function DayOverview({ mode = 'today', clinics, onOpenClinicAtDat
                     <div className="up-muted" style={{ fontSize: 13 }}>
                       {closureReason
                         ? `Chiuso (${closureReason})`
-                        : !isOpenDay
+                        : !isWeekdayMatch
                         ? 'Non attivo in questo giorno'
+                        : !isRecurrenceMatch
+                        ? 'Non attivo in questa settimana (cadenza programmata)'
                         : `${clinic.start_time.slice(0, 5)}–${clinic.end_time.slice(0, 5)} • ${list.length} prenotati / ${freeSlots} liberi`}
                     </div>
                   </div>
