@@ -1,11 +1,19 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { supabase } from '../services/supabaseClient';
-import { formatDateIT } from '../engine/scheduling';
+import { formatDateIT, formatDateISO } from '../engine/scheduling';
 
 const DAYS = [
   { id: 1, label: 'Lun' }, { id: 2, label: 'Mar' }, { id: 3, label: 'Mer' },
   { id: 4, label: 'Gio' }, { id: 5, label: 'Ven' }, { id: 6, label: 'Sab' }, { id: 7, label: 'Dom' },
+];
+
+const MONTH_WEEKS = [
+  { id: 1, label: '1°' },
+  { id: 2, label: '2°' },
+  { id: 3, label: '3°' },
+  { id: 4, label: '4°' },
+  { id: 5, label: '5°' },
 ];
 
 const COLORS = [
@@ -61,6 +69,17 @@ const toMin = (t) => {
 
 const fmtDays = (ids = []) =>
   DAYS.filter((d) => ids.includes(d.id)).map((d) => d.label).join(', ');
+
+const fmtRecurrenceLabel = (c) => {
+  const parts = [];
+  if (Array.isArray(c.monthly_weeks) && c.monthly_weeks.length > 0) {
+    parts.push(`${c.monthly_weeks.map((w) => `${w}°`).join('-')} del mese`);
+  }
+  if (c.biweekly_anchor_date) {
+    parts.push(`ogni 15 gg (dal ${formatDateIT(c.biweekly_anchor_date)})`);
+  }
+  return parts.join(' • ');
+};
 
 function ColorPickerField({ label, value, onChange }) {
   return (
@@ -161,6 +180,9 @@ export default function AdminPanel({
   const [color, setColor] = useState(COLORS[17]);
   const [gridPos, setGridPos] = useState(1);
   const [openDays, setOpenDays] = useState([1, 2, 3, 4, 5]);
+  const [monthlyWeeks, setMonthlyWeeks] = useState([]); // [] = tutte le settimane del mese
+  const [isBiweekly, setIsBiweekly] = useState(false);
+  const [biweeklyAnchorDate, setBiweeklyAnchorDate] = useState(() => formatDateISO(new Date()));
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('13:00');
   const [slotDur, setSlotDur] = useState(15);
@@ -235,7 +257,7 @@ export default function AdminPanel({
     }
     supabase
       .from('clinics')
-      .select('id, name, open_days, start_time, end_time, active')
+      .select('id, name, open_days, monthly_weeks, biweekly_anchor_date, start_time, end_time, active')
       .eq('room_id', roomId)
       .eq('active', true)
       .then(({ data }) => setRoomOccupants(data || []));
@@ -256,14 +278,27 @@ export default function AdminPanel({
     const e = toMin(endTime);
     const others = roomOccupants.filter((c) => c.id !== editId && c.active);
 
+    const myWeeks = monthlyWeeks.length > 0 ? monthlyWeeks : [1, 2, 3, 4, 5];
+
     for (const o of others) {
-      const shared = (o.open_days || []).filter((d) => openDays.includes(d));
-      if (shared.length > 0 && s < toMin(o.end_time) && toMin(o.start_time) < e) {
-        return `Sovrapposizione rilevata: "${o.name}" occupa già questa stanza il ${fmtDays(shared)} dalle ${String(o.start_time).slice(0, 5)} alle ${String(o.end_time).slice(0, 5)}.`;
+      const sharedDays = (o.open_days || []).filter((d) => openDays.includes(d));
+      if (sharedDays.length === 0) continue;
+
+      const otherWeeks =
+        Array.isArray(o.monthly_weeks) && o.monthly_weeks.length > 0
+          ? o.monthly_weeks
+          : [1, 2, 3, 4, 5];
+      const sharedWeeks = otherWeeks.filter((w) => myWeeks.includes(w));
+      if (sharedWeeks.length === 0) continue;
+
+      if (s < toMin(o.end_time) && toMin(o.start_time) < e) {
+        const weekNote =
+          sharedWeeks.length < 5 ? ` (${sharedWeeks.map((w) => `${w}°`).join('-')} del mese)` : '';
+        return `Sovrapposizione rilevata: "${o.name}" occupa già questa stanza il ${fmtDays(sharedDays)}${weekNote} dalle ${String(o.start_time).slice(0, 5)} alle ${String(o.end_time).slice(0, 5)}.`;
       }
     }
     return null;
-  }, [roomId, active, startTime, endTime, openDays, roomOccupants, editId]);
+  }, [roomId, active, startTime, endTime, openDays, monthlyWeeks, roomOccupants, editId]);
 
   async function createDepartment(e) {
     e.preventDefault();
@@ -430,6 +465,9 @@ export default function AdminPanel({
     setColor(COLORS[(clinics.length * 4 + 5) % COLORS.length]);
     setGridPos(clinics.length + 1);
     setOpenDays([1, 2, 3, 4, 5]);
+    setMonthlyWeeks([]);
+    setIsBiweekly(false);
+    setBiweeklyAnchorDate(formatDateISO(new Date()));
     setStartTime('08:00');
     setEndTime('13:00');
     setSlotDur(15);
@@ -449,6 +487,9 @@ export default function AdminPanel({
     setColor(c.color || COLORS[0]);
     setGridPos(c.grid_position || 1);
     setOpenDays(c.open_days || [1, 2, 3, 4, 5]);
+    setMonthlyWeeks(Array.isArray(c.monthly_weeks) ? c.monthly_weeks : []);
+    setIsBiweekly(Boolean(c.biweekly_anchor_date));
+    setBiweeklyAnchorDate(c.biweekly_anchor_date || formatDateISO(new Date()));
     setStartTime(c.start_time.slice(0, 5));
     setEndTime(c.end_time.slice(0, 5));
     setSlotDur(c.slot_duration);
@@ -469,6 +510,11 @@ export default function AdminPanel({
     setSaveErr('');
     if (liveConflict) return setSaveErr(liveConflict);
 
+    const normalizedWeeks =
+      monthlyWeeks.length > 0 && monthlyWeeks.length < 5
+        ? [...monthlyWeeks].sort((a, b) => a - b)
+        : null;
+
     const payload = {
       name: name.trim(),
       department_id: activeDepartmentId,
@@ -476,6 +522,8 @@ export default function AdminPanel({
       color,
       grid_position: Math.max(1, Number(gridPos) || 1),
       open_days: openDays,
+      monthly_weeks: normalizedWeeks,
+      biweekly_anchor_date: isBiweekly && biweeklyAnchorDate ? biweeklyAnchorDate : null,
       start_time: startTime,
       end_time: endTime,
       slot_duration: Number(slotDur),
@@ -1304,12 +1352,16 @@ export default function AdminPanel({
                       Stanza completamente libera in tutti i giorni e orari.
                     </span>
                   ) : (
-                    otherOccupantsInRoom.map((o) => (
-                      <div key={o.id} className="up-muted">
-                        • <strong>{o.name}</strong>: {fmtDays(o.open_days)} (
-                        {String(o.start_time).slice(0, 5)}–{String(o.end_time).slice(0, 5)})
-                      </div>
-                    ))
+                    otherOccupantsInRoom.map((o) => {
+                      const rec = fmtRecurrenceLabel(o);
+                      return (
+                        <div key={o.id} className="up-muted">
+                          • <strong>{o.name}</strong>: {fmtDays(o.open_days)}
+                          {rec ? ` (${rec})` : ''} ({String(o.start_time).slice(0, 5)}–
+                          {String(o.end_time).slice(0, 5)})
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -1347,21 +1399,110 @@ export default function AdminPanel({
                 </span>
               </div>
 
-              <div className="day-pills">
-                {DAYS.map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    className={`day-pill ${openDays.includes(d.id) ? 'active' : ''}`}
-                    onClick={() =>
-                      setOpenDays((p) =>
-                        p.includes(d.id) ? p.filter((x) => x !== d.id) : [...p, d.id].sort()
-                      )
-                    }
+              <div>
+                <span className="up-label" style={{ marginBottom: 6 }}>
+                  Giorni della settimana
+                </span>
+                <div className="day-pills">
+                  {DAYS.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      className={`day-pill ${openDays.includes(d.id) ? 'active' : ''}`}
+                      onClick={() =>
+                        setOpenDays((p) =>
+                          p.includes(d.id) ? p.filter((x) => x !== d.id) : [...p, d.id].sort()
+                        )
+                      }
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* CADENZA NEL MESE E OGNI 15 GIORNI */}
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 12,
+                  background: '#18181d',
+                  border: '1px solid #27272a',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div>
+                  <span className="up-label" style={{ marginBottom: 4 }}>
+                    Cadenza nel mese (es. 1° e 3° lunedì del mese)
+                  </span>
+                  <div className="up-muted" style={{ fontSize: 11.5, marginBottom: 8 }}>
+                    Lascia su <strong>Tutte</strong> per apertura ogni settimana, oppure seleziona i numeri (es. <strong>1°</strong> e <strong>3°</strong>).
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`day-pill ${monthlyWeeks.length === 0 ? 'active' : ''}`}
+                      onClick={() => setMonthlyWeeks([])}
+                    >
+                      Tutte
+                    </button>
+                    {MONTH_WEEKS.map((w) => {
+                      const isSelected = monthlyWeeks.includes(w.id);
+                      return (
+                        <button
+                          key={w.id}
+                          type="button"
+                          className={`day-pill ${isSelected ? 'active' : ''}`}
+                          onClick={() =>
+                            setMonthlyWeeks((prev) =>
+                              prev.includes(w.id)
+                                ? prev.filter((x) => x !== w.id)
+                                : [...prev, w.id].sort((a, b) => a - b)
+                            )
+                          }
+                        >
+                          {w.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={{ borderTop: '1px solid #27272a', paddingTop: 8 }}>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                    }}
                   >
-                    {d.label}
-                  </button>
-                ))}
+                    <input
+                      type="checkbox"
+                      checked={isBiweekly}
+                      onChange={(e) => setIsBiweekly(e.target.checked)}
+                    />
+                    <span>
+                      <strong>Ogni 15 giorni</strong> (a settimane alterne ogni 14 giorni)
+                    </span>
+                  </label>
+
+                  {isBiweekly && (
+                    <label className="up-label" style={{ marginTop: 8 }}>
+                      Data di riferimento di una seduta attiva
+                      <input
+                        type="date"
+                        className="up-input"
+                        value={biweeklyAnchorDate}
+                        onChange={(e) => setBiweeklyAnchorDate(e.target.value)}
+                        required
+                      />
+                    </label>
+                  )}
+                </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -1608,6 +1749,7 @@ export default function AdminPanel({
           {clinics.map((c) => {
             const r = roomMap[c.room_id] || c.rooms;
             const ext = c.department_id !== activeDepartmentId;
+            const recLabel = fmtRecurrenceLabel(c);
             return (
               <div key={c.id} className="patient-row">
                 <div className="patient-header">
@@ -1669,7 +1811,8 @@ export default function AdminPanel({
                         </span>
                       )}
                       <div className="up-muted" style={{ fontSize: 12 }}>
-                        {fmtDays(c.open_days)} • {c.start_time.slice(0, 5)}–
+                        {fmtDays(c.open_days)}
+                        {recLabel ? ` (${recLabel})` : ''} • {c.start_time.slice(0, 5)}–
                         {c.end_time.slice(0, 5)} • {c.slot_duration} min
                       </div>
                     </div>
