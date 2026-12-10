@@ -50,7 +50,6 @@ export function isGenoaHoliday(date) {
 
   if (GENOA_FIXED_HOLIDAYS.has(mmdd)) return true;
 
-  // Pasqua e Lunedì dell'Angelo (Pasquetta)
   const easter = getEasterSunday(year);
   const easterMonday = new Date(easter);
   easterMonday.setDate(easter.getDate() + 1);
@@ -81,13 +80,29 @@ function getIsoWeekday(date) {
   return day === 0 ? 7 : day;
 }
 
+function timeToMinutes(t) {
+  if (!t) return 0;
+  const [h, m] = String(t).slice(0, 5).split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
 // Calcola se la data è il 1°, 2°, 3°, 4° o 5° giorno della settimana del mese
-// (es. 1° lunedì del mese = 1, 3° lunedì del mese = 3)
 export function getNthWeekdayOfMonth(date) {
   return Math.floor((date.getDate() - 1) / 7) + 1;
 }
 
-// Verifica se una data rispetta la cadenza mensile (es. [1, 3]) o quindicinale (ogni 14 giorni)
+// True se la prestazione ha una cadenza specifica (settimane del mese oppure ogni 15 giorni)
+export function hasSpecificRecurrence(clinic) {
+  if (!clinic) return false;
+  const hasMonthly =
+    Array.isArray(clinic.monthly_weeks) &&
+    clinic.monthly_weeks.length > 0 &&
+    clinic.monthly_weeks.length < 5;
+  const hasBiweekly = Boolean(clinic.biweekly_anchor_date);
+  return hasMonthly || hasBiweekly;
+}
+
+// Verifica se una data rispetta la cadenza della singola prestazione
 export function matchesClinicRecurrence(clinic, dateObj) {
   if (!clinic) return false;
   const weekday = getIsoWeekday(dateObj);
@@ -95,7 +110,6 @@ export function matchesClinicRecurrence(clinic, dateObj) {
     return false;
   }
 
-  // 1. Controllo cadenza quindicinale (ogni 15 giorni / ogni 2 settimane)
   if (clinic.biweekly_anchor_date) {
     const [ay, am, ad] = String(clinic.biweekly_anchor_date).slice(0, 10).split('-').map(Number);
     if (ay && am && ad) {
@@ -103,15 +117,12 @@ export function matchesClinicRecurrence(clinic, dateObj) {
       const targetUtc = Date.UTC(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
       const diffDays = Math.round((targetUtc - anchorUtc) / 86400000);
       const mod14 = ((diffDays % 14) + 14) % 14;
-      // Consente la settimana dell'ancora (0..6 giorni di scarto nella stessa settimana)
-      // e blocca la settimana alterna (7..13)
       if (mod14 >= 7) {
         return false;
       }
     }
   }
 
-  // 2. Controllo settimane specifiche del mese (es. 1° e 3° lunedì -> [1, 3])
   if (Array.isArray(clinic.monthly_weeks) && clinic.monthly_weeks.length > 0) {
     const nth = getNthWeekdayOfMonth(dateObj);
     if (!clinic.monthly_weeks.includes(nth)) {
@@ -120,6 +131,35 @@ export function matchesClinicRecurrence(clinic, dateObj) {
   }
 
   return true;
+}
+
+// Se la prestazione è generale (es. Lun-Ven tutte le settimane) e condivide la stanza
+// con una prestazione a cadenza specifica (es. Urodinamica 1° e 3° lunedì), restituisce
+// la prestazione specifica che occupa la stanza in quella data/fascia oraria.
+export function getRoomPreemptingClinic(clinic, dateObj, allClinics = []) {
+  if (!clinic?.room_id || !Array.isArray(allClinics) || allClinics.length === 0) {
+    return null;
+  }
+  // Una prestazione con cadenza specifica ha già la priorità
+  if (hasSpecificRecurrence(clinic)) return null;
+
+  const myStart = timeToMinutes(clinic.start_time);
+  const myEnd = timeToMinutes(clinic.end_time);
+
+  for (const other of allClinics) {
+    if (!other || other.id === clinic.id || other.active === false) continue;
+    if (other.room_id !== clinic.room_id) continue;
+    if (!hasSpecificRecurrence(other)) continue;
+    if (!matchesClinicRecurrence(other, dateObj)) continue;
+
+    const otherStart = timeToMinutes(other.start_time);
+    const otherEnd = timeToMinutes(other.end_time);
+    if (myStart < otherEnd && otherStart < myEnd) {
+      return other;
+    }
+  }
+
+  return null;
 }
 
 export function generateTimeSlots(startTime, endTime, durationMin) {
@@ -143,6 +183,7 @@ export function getSlotsForSpecificDate({
   dateISO,
   closures = [],
   appointments = [],
+  allClinics = [],
 }) {
   if (!clinic || !dateISO) {
     return { isOpen: false, reason: 'Data non selezionata', freeSlots: [], extraTime: null };
@@ -189,6 +230,16 @@ export function getSlotsForSpecificDate({
     };
   }
 
+  const preemptedBy = getRoomPreemptingClinic(clinic, dateObj, allClinics);
+  if (preemptedBy) {
+    return {
+      isOpen: false,
+      reason: `Stanza occupata da "${preemptedBy.name}" in questa data (cadenza riservata).`,
+      freeSlots: [],
+      extraTime: null,
+    };
+  }
+
   const dailySlots = generateTimeSlots(clinic.start_time, clinic.end_time, clinic.slot_duration);
   const taken = new Set(
     appointments
@@ -213,6 +264,7 @@ export function findAvailableDates({
   customDateISO = null,
   closures = [],
   appointments = [],
+  allClinics = [],
 }) {
   const priority = PRIORITIES.find((p) => p.code === priorityCode) || PRIORITIES[3];
   const today = new Date();
@@ -229,12 +281,12 @@ export function findAvailableDates({
 
   const isClinicClosedOnDate = (dateObj, isoStr) => {
     if (!matchesClinicRecurrence(clinic, dateObj)) return true;
+    if (getRoomPreemptingClinic(clinic, dateObj, allClinics)) return true;
     if (closureSet.has(isoStr)) return true;
     if (isGenoaHoliday(dateObj)) return true;
     return false;
   };
 
-  // Modalità "Scegli da agenda" (data libera scelta dall'operatore)
   if (priority.isCustomDate) {
     if (!customDateISO) {
       return {
@@ -252,6 +304,7 @@ export function findAvailableDates({
       dateISO: customDateISO,
       closures,
       appointments,
+      allClinics,
     });
 
     const inWindow =
@@ -287,7 +340,6 @@ export function findAvailableDates({
     minOffset = 0;
     maxOffset = 1;
   } else {
-    // Finestra di tolleranza +/- 20% rispetto ai giorni richiesti
     const margin = Math.max(1, Math.round(priority.days * 0.2));
     minOffset = Math.max(1, priority.days - margin);
     maxOffset = priority.days + margin;
@@ -327,7 +379,6 @@ export function findAvailableDates({
     }
   }
 
-  // Ordina le date nella finestra +/- 20% partendo dalla più vicina alla data ideale
   const inWindow = [...inWindowRaw].sort((a, b) => {
     if (a.distanceFromTarget !== b.distanceFromTarget) {
       return a.distanceFromTarget - b.distanceFromTarget;
