@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { formatDateISO, formatDateIT } from '../engine/scheduling';
 import {
@@ -27,7 +27,6 @@ export default function AgendaCsvImport({
   const canImportCsv = MASTER_ROLES.includes(profile?.role);
   const activeClinics = clinics.filter((c) => c.active);
 
-  // Se esiste una prestazione "Prime Visite" o "Solo CUP", la propone già come predefinita
   const defaultCupClinic =
     activeClinics.find(
       (c) =>
@@ -38,11 +37,32 @@ export default function AgendaCsvImport({
 
   const [fallbackClinicId, setFallbackClinicId] = useState(defaultCupClinic?.id || '');
   const [fileName, setFileName] = useState('');
+  const [rawBuffer, setRawBuffer] = useState(null);
+  const [isMonthlyGrid, setIsMonthlyGrid] = useState(false);
+  const [sheetNames, setSheetNames] = useState([]);
+  const [selectedSheet, setSelectedSheet] = useState('ALL');
+  const [discoveredColumns, setDiscoveredColumns] = useState([]);
+  const [columnMapping, setColumnMapping] = useState({});
+
   const [parsedRows, setParsedRows] = useState([]);
   const [parseError, setParseError] = useState('');
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
+
+  useEffect(() => {
+    if (!rawBuffer) return;
+    const res = parseAgendaWorkbookBuffer(rawBuffer, activeClinics, fallbackClinicId, {
+      fileName,
+      selectedSheet,
+      columnMapping,
+    });
+    setParseError(res.error || '');
+    setParsedRows(res.rows || []);
+    setIsMonthlyGrid(Boolean(res.isMonthlyGrid));
+    if (res.sheetNames?.length) setSheetNames(res.sheetNames);
+    if (res.discoveredColumns?.length) setDiscoveredColumns(res.discoveredColumns);
+  }, [rawBuffer, selectedSheet, columnMapping, fallbackClinicId]);
 
   if (!canImportCsv) {
     return (
@@ -155,6 +175,12 @@ export default function AgendaCsvImport({
     setImportResult(null);
     setParseError('');
     setParsedRows([]);
+    setRawBuffer(null);
+    setIsMonthlyGrid(false);
+    setSheetNames([]);
+    setSelectedSheet('ALL');
+    setDiscoveredColumns([]);
+    setColumnMapping({});
 
     if (!file) {
       setFileName('');
@@ -168,14 +194,25 @@ export default function AgendaCsvImport({
     const reader = new FileReader();
     reader.onload = (ev) => {
       const result = ev.target?.result;
-      const { rows, error } = isExcel
-        ? parseAgendaWorkbookBuffer(result, activeClinics, fallbackClinicId)
-        : parseAgendaCsvText(result || '', activeClinics, fallbackClinicId);
-
-      if (error) {
-        setParseError(error);
+      if (isExcel) {
+        const res = parseAgendaWorkbookBuffer(result, activeClinics, fallbackClinicId, {
+          fileName: file.name,
+          selectedSheet: 'ALL',
+          columnMapping: {},
+        });
+        const initialMap = {};
+        (res.discoveredColumns || []).forEach((col) => {
+          if (col.autoClinicId) initialMap[col.key] = col.autoClinicId;
+        });
+        setColumnMapping(initialMap);
+        setRawBuffer(result);
       } else {
-        setParsedRows(rows);
+        const { rows, error } = parseAgendaCsvText(result || '', activeClinics, fallbackClinicId);
+        if (error) {
+          setParseError(error);
+        } else {
+          setParsedRows(rows);
+        }
       }
     };
     reader.onerror = () => {
@@ -246,7 +283,7 @@ export default function AgendaCsvImport({
           <div>
             <h3 style={{ margin: 0 }}>Importazione Excel AOM (.XLS / .XLSX) &amp; CSV — {departmentName}</h3>
             <div className="up-muted" style={{ fontSize: 12 }}>
-              Carica direttamente il file <code>PdlElenco-*.xls</code> esportato dal gestionale AOM oppure un file CSV.
+              Carica il file <code>PdlElenco-*.xls</code> AOM, il planning mensile ambulatori (es. <code>Pazienti_ambulatori_*.xlsx</code>) oppure un CSV.
             </div>
           </div>
           {onClose && (
@@ -278,7 +315,9 @@ export default function AgendaCsvImport({
           <div style={{ fontSize: 13 }}>
             <strong>1. Tracciati supportati</strong>
             <div className="up-muted" style={{ fontSize: 12 }}>
-              • File Excel <strong>.xls / .xlsx</strong> del gestionale AOM (<code>ListaPrenotatiExcel</code>)
+              • Excel <strong>.xls / .xlsx</strong> del gestionale AOM (<code>ListaPrenotatiExcel</code>)
+              <br />
+              • Excel <strong>planning mensile multi-foglio a griglia</strong> (es. <code>01-12</code> ... <code>31-12</code> con colonne <code>AMB</code>)
               <br />
               • File <strong>.csv</strong> standard (<code>Data; Ora; Ambulatorio; Cognome; Nome...</code>)
             </div>
@@ -307,13 +346,13 @@ export default function AgendaCsvImport({
 
         <div className="up-form">
           <label className="up-label">
-            Ambulatorio di destinazione predefinito (usato se non riconosciuto automaticamente)
+            Ambulatorio di destinazione predefinito (usato se non mappato o non riconosciuto)
             <select
               className="up-select"
               value={fallbackClinicId}
               onChange={(e) => setFallbackClinicId(e.target.value)}
             >
-              <option value="">— Riconoscimento automatico dal file —</option>
+              <option value="">— Riconoscimento automatico / Mappatura colonne —</option>
               {activeClinics.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} {c.cup_only_import ? '(Solo CUP / Import)' : ''}
@@ -333,6 +372,88 @@ export default function AgendaCsvImport({
             />
           </label>
         </div>
+
+        {/* OPZIONI SPECIFICHE PER PLANNING MENSILE MULTI-FOGLIO A GRIGLIA */}
+        {isMonthlyGrid && (
+          <div
+            style={{
+              marginTop: 14,
+              padding: 12,
+              borderRadius: 12,
+              background: '#18181d',
+              border: '1px solid rgba(56, 189, 248, 0.45)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 800, color: '#7dd3fc' }}>
+                Planning mensile a griglia rilevato ({sheetNames.length} fogli)
+              </div>
+              <div className="up-muted" style={{ fontSize: 12 }}>
+                Scegli se importare tutto il mese o un singolo giorno e associa ogni colonna AMB all&apos;ambulatorio corrispondente su Upoint.
+              </div>
+            </div>
+
+            <label className="up-label">
+              Foglio / Giorno da importare
+              <select
+                className="up-select"
+                value={selectedSheet}
+                onChange={(e) => setSelectedSheet(e.target.value)}
+              >
+                <option value="ALL">Tutti i fogli del mese ({sheetNames.length} giorni)</option>
+                {sheetNames.map((s) => (
+                  <option key={s} value={s}>
+                    Solo foglio {s}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {discoveredColumns.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span className="up-label" style={{ marginBottom: 2 }}>
+                  Mappatura colonne del file → Ambulatorio Upoint:
+                </span>
+                {discoveredColumns.map((col) => (
+                  <div
+                    key={col.key}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(110px, 160px) 1fr',
+                      gap: 8,
+                      alignItems: 'center',
+                    }}
+                  >
+                    <strong style={{ fontSize: 12.5, color: '#facc15' }}>{col.key}</strong>
+                    <select
+                      className="up-select"
+                      style={{ padding: '6px 10px', fontSize: 12.5 }}
+                      value={columnMapping[col.key] || ''}
+                      onChange={(e) =>
+                        setColumnMapping((prev) => ({
+                          ...prev,
+                          [col.key]: e.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">
+                        — Usa ambulatorio predefinito ({activeClinics.find((c) => c.id === fallbackClinicId)?.name || 'nessuno'}) —
+                      </option>
+                      {activeClinics.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {parseError && (
           <div className="up-alert error" style={{ marginTop: 10 }}>
@@ -402,7 +523,7 @@ export default function AgendaCsvImport({
                 <div className="patient-header">
                   <div>
                     <span className="up-muted" style={{ marginRight: 8 }}>
-                      Riga {row.lineNum}:
+                      #{row.lineNum}:
                     </span>
                     <strong>
                       {row.lastName || '—'} {row.firstName !== '-' ? row.firstName : ''}
@@ -417,6 +538,12 @@ export default function AgendaCsvImport({
                     {row.valid ? 'Pronta' : 'Esclusa'}
                   </span>
                 </div>
+
+                {row.notes && (
+                  <div className="up-muted" style={{ fontSize: 11.5, marginTop: 3 }}>
+                    {row.notes}
+                  </div>
+                )}
 
                 {row.errors.length > 0 && (
                   <div style={{ color: '#fca5a5', fontSize: 12, marginTop: 4 }}>
