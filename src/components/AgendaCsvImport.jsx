@@ -4,6 +4,7 @@ import { formatDateISO, formatDateIT } from '../engine/scheduling';
 import {
   buildSampleCsvContent,
   parseAgendaCsvText,
+  parseAgendaWorkbookBuffer,
 } from '../engine/csvAgendaImporter';
 
 const MASTER_ROLES = ['CEO', 'Admin', 'Medico Master', 'Infermiere Master'];
@@ -26,7 +27,16 @@ export default function AgendaCsvImport({
   const canImportCsv = MASTER_ROLES.includes(profile?.role);
   const activeClinics = clinics.filter((c) => c.active);
 
-  const [fallbackClinicId, setFallbackClinicId] = useState(activeClinics[0]?.id || '');
+  // Se esiste una prestazione "Prime Visite" o "Solo CUP", la propone già come predefinita
+  const defaultCupClinic =
+    activeClinics.find(
+      (c) =>
+        c.cup_only_import ||
+        c.name.toLowerCase().includes('prime visite') ||
+        c.name.toLowerCase().includes('prima visita')
+    ) || activeClinics[0];
+
+  const [fallbackClinicId, setFallbackClinicId] = useState(defaultCupClinic?.id || '');
   const [fileName, setFileName] = useState('');
   const [parsedRows, setParsedRows] = useState([]);
   const [parseError, setParseError] = useState('');
@@ -38,7 +48,7 @@ export default function AgendaCsvImport({
     return (
       <div className="up-card">
         <div className="up-alert error">
-          Accesso negato: l&apos;importazione ed esportazione massiva di agende CSV è riservata esclusivamente agli utenti Master (Admin, Medico Master, Infermiere Master).
+          Accesso negato: l&apos;importazione ed esportazione massiva di agende è riservata esclusivamente agli utenti Master (Admin, Medico Master, Infermiere Master).
         </div>
       </div>
     );
@@ -152,10 +162,16 @@ export default function AgendaCsvImport({
     }
 
     setFileName(file.name);
+    const lowerName = file.name.toLowerCase();
+    const isExcel = lowerName.endsWith('.xls') || lowerName.endsWith('.xlsx');
+
     const reader = new FileReader();
     reader.onload = (ev) => {
-      const text = ev.target?.result || '';
-      const { rows, error } = parseAgendaCsvText(text, activeClinics, fallbackClinicId);
+      const result = ev.target?.result;
+      const { rows, error } = isExcel
+        ? parseAgendaWorkbookBuffer(result, activeClinics, fallbackClinicId)
+        : parseAgendaCsvText(result || '', activeClinics, fallbackClinicId);
+
       if (error) {
         setParseError(error);
       } else {
@@ -165,7 +181,12 @@ export default function AgendaCsvImport({
     reader.onerror = () => {
       setParseError('Impossibile leggere il file selezionato.');
     };
-    reader.readAsText(file, 'UTF-8');
+
+    if (isExcel) {
+      reader.readAsArrayBuffer(file);
+    } else {
+      reader.readAsText(file, 'UTF-8');
+    }
   }
 
   const validRows = parsedRows.filter((r) => r.valid);
@@ -187,11 +208,13 @@ export default function AgendaCsvImport({
       priority_code: 'custom',
       is_extra_slot: false,
       scheduled: true,
+      missing_impegnativa: Boolean(r.missingImpegnativa),
+      arrival_number: r.arrivalNumber || null,
+      visit_status: r.visitStatus || 'expected',
       notes: r.notes,
       created_by: profile.id,
     }));
 
-    // Inserimento a blocchi da 100 righe per massima affidabilità
     const chunkSize = 100;
     let insertedCount = 0;
 
@@ -221,9 +244,9 @@ export default function AgendaCsvImport({
       <div className="up-card" style={{ borderColor: 'rgba(250, 204, 21, 0.35)' }}>
         <div className="patient-header" style={{ marginBottom: 10 }}>
           <div>
-            <h3 style={{ margin: 0 }}>Importazione & Backup Agenda CSV — {departmentName}</h3>
+            <h3 style={{ margin: 0 }}>Importazione Excel AOM (.XLS / .XLSX) &amp; CSV — {departmentName}</h3>
             <div className="up-muted" style={{ fontSize: 12 }}>
-              Strumento riservato agli utenti Master per migrare appuntamenti o scaricare il backup completo su Excel.
+              Carica direttamente il file <code>PdlElenco-*.xls</code> esportato dal gestionale AOM oppure un file CSV.
             </div>
           </div>
           {onClose && (
@@ -253,9 +276,11 @@ export default function AgendaCsvImport({
           }}
         >
           <div style={{ fontSize: 13 }}>
-            <strong>1. Scarica backup completo o modello CSV</strong>
+            <strong>1. Tracciati supportati</strong>
             <div className="up-muted" style={{ fontSize: 12 }}>
-              Colonne supportate: <code>Data; Ora; Ambulatorio; Cognome; Nome; DataNascita; Telefono; Note</code>
+              • File Excel <strong>.xls / .xlsx</strong> del gestionale AOM (<code>ListaPrenotatiExcel</code>)
+              <br />
+              • File <strong>.csv</strong> standard (<code>Data; Ora; Ambulatorio; Cognome; Nome...</code>)
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -275,33 +300,33 @@ export default function AgendaCsvImport({
               style={{ fontSize: 12, padding: '7px 12px' }}
               onClick={handleDownloadTemplate}
             >
-              ⬇ Scarica Modello CSV Excel
+              ⬇ Scarica Modello CSV
             </button>
           </div>
         </div>
 
         <div className="up-form">
           <label className="up-label">
-            Ambulatorio predefinito (usato se la colonna &quot;Ambulatorio&quot; nel CSV è vuota)
+            Ambulatorio di destinazione predefinito (usato se non riconosciuto automaticamente)
             <select
               className="up-select"
               value={fallbackClinicId}
               onChange={(e) => setFallbackClinicId(e.target.value)}
             >
-              <option value="">— Nessun predefinito (obbligatorio nel CSV) —</option>
+              <option value="">— Riconoscimento automatico dal file —</option>
               {activeClinics.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {c.name} {c.cup_only_import ? '(Solo CUP / Import)' : ''}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="up-label">
-            2. Seleziona il file .CSV dal computer da importare
+            2. Seleziona il file Excel (.xls / .xlsx) o .CSV dal computer
             <input
               type="file"
-              accept=".csv,text/csv"
+              accept=".xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
               className="up-input"
               style={{ paddingTop: 9 }}
               onChange={handleFileSelected}
@@ -323,10 +348,10 @@ export default function AgendaCsvImport({
               border: '1px solid rgba(34, 197, 94, 0.5)',
             }}
           >
-            <strong>✓ Migrazione completata con successo!</strong> Importati{' '}
-            <strong>{importResult.imported}</strong> appuntamenti in agenda
+            <strong>✓ Importazione completata con successo!</strong> Inseriti{' '}
+            <strong>{importResult.imported}</strong> pazienti in agenda
             {importResult.skipped > 0
-              ? ` (${importResult.skipped} righe non valide sono state escluse).`
+              ? ` (${importResult.skipped} righe sospese o non valide sono state escluse).`
               : '.'}
           </div>
         )}
@@ -341,7 +366,7 @@ export default function AgendaCsvImport({
               </h3>
               <div className="up-muted" style={{ fontSize: 12 }}>
                 Righe pronte: <strong style={{ color: '#86efac' }}>{validRows.length}</strong> •{' '}
-                Righe con errori da escludere:{' '}
+                Righe escluse / sospese:{' '}
                 <strong style={{ color: invalidRows.length > 0 ? '#fca5a5' : '#a1a1aa' }}>
                   {invalidRows.length}
                 </strong>
@@ -356,11 +381,11 @@ export default function AgendaCsvImport({
             >
               {importing
                 ? 'Importazione in corso...'
-                : `✓ Conferma e Importa ${validRows.length} Appuntamenti`}
+                : `✓ Conferma e Importa ${validRows.length} Pazienti`}
             </button>
           </div>
 
-          <div style={{ maxHeight: 380, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ maxHeight: 400, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
             {parsedRows.map((row) => (
               <div
                 key={row.lineNum}
@@ -382,10 +407,10 @@ export default function AgendaCsvImport({
                     <strong>
                       {row.lastName || '—'} {row.firstName !== '-' ? row.firstName : ''}
                     </strong>{' '}
-                    - <span>{row.clinicName}</span> •{' '}
+                    • <span>{row.clinicName}</span> •{' '}
                     <span style={{ color: '#facc15' }}>
                       {row.appointmentDate ? formatDateIT(row.appointmentDate) : 'Data errata'}{' '}
-                      ({row.appointmentTime})
+                      ({row.appointmentTime.slice(0, 5)})
                     </span>
                   </div>
                   <span className={`tag ${row.valid ? 'done' : 'extra'}`}>
@@ -395,13 +420,13 @@ export default function AgendaCsvImport({
 
                 {row.errors.length > 0 && (
                   <div style={{ color: '#fca5a5', fontSize: 12, marginTop: 4 }}>
-                    Errore: {row.errors.join(' • ')}
+                    Motivo esclusione: {row.errors.join(' • ')}
                   </div>
                 )}
 
                 {row.valid && row.warnings.length > 0 && (
                   <div style={{ color: '#fde047', fontSize: 12, marginTop: 4 }}>
-                    Nota: {row.warnings.join(' • ')}
+                    Avviso: {row.warnings.join(' • ')}
                   </div>
                 )}
               </div>
