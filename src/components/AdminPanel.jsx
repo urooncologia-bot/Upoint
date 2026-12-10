@@ -165,6 +165,7 @@ export default function AdminPanel({
   const [endTime, setEndTime] = useState('13:00');
   const [slotDur, setSlotDur] = useState(15);
   const [allowExtra, setAllowExtra] = useState(true);
+  const [cupOnlyImport, setCupOnlyImport] = useState(false);
   const [active, setActive] = useState(true);
   const [patientInstructions, setPatientInstructions] = useState('');
   const [bookingContactInfo, setBookingContactInfo] = useState('');
@@ -433,6 +434,7 @@ export default function AdminPanel({
     setEndTime('13:00');
     setSlotDur(15);
     setAllowExtra(true);
+    setCupOnlyImport(false);
     setActive(true);
     setPatientInstructions('');
     setBookingContactInfo('');
@@ -451,6 +453,7 @@ export default function AdminPanel({
     setEndTime(c.end_time.slice(0, 5));
     setSlotDur(c.slot_duration);
     setAllowExtra(c.allow_extra_slots);
+    setCupOnlyImport(Boolean(c.cup_only_import));
     setActive(c.active);
     setPatientInstructions(c.patient_instructions || '');
     setBookingContactInfo(c.booking_contact_info || '');
@@ -477,6 +480,7 @@ export default function AdminPanel({
       end_time: endTime,
       slot_duration: Number(slotDur),
       allow_extra_slots: allowExtra,
+      cup_only_import: cupOnlyImport,
       active,
     };
 
@@ -1543,6 +1547,33 @@ export default function AdminPanel({
                 />
                 Consenti Extra Slot
               </label>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  fontSize: 13.5,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  background: cupOnlyImport ? 'rgba(56, 189, 248, 0.1)' : '#18181d',
+                  border: cupOnlyImport
+                    ? '1px solid rgba(56, 189, 248, 0.45)'
+                    : '1px solid #27272a',
+                  color: cupOnlyImport ? '#7dd3fc' : '#d4d4d8',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  style={{ marginTop: 3 }}
+                  checked={cupOnlyImport}
+                  onChange={(e) => setCupOnlyImport(e.target.checked)}
+                />
+                <span>
+                  <strong>Solo importazione CUP / Accettazione</strong> (nascosta ai medici tra le prestazioni prenotabili, ma visibile in Agenda e nelle Stanze per smistare i pazienti)
+                </span>
+              </label>
+
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
                 <input
                   type="checkbox"
@@ -1604,6 +1635,19 @@ export default function AdminPanel({
                           }}
                         >
                           {r.name}
+                        </span>
+                      )}
+                      {c.cup_only_import && (
+                        <span
+                          className="tag"
+                          style={{
+                            background: 'rgba(56,189,248,0.16)',
+                            color: '#7dd3fc',
+                            marginLeft: 6,
+                          }}
+                          title="Visibile in Agenda/Stanze, nascosta nelle prenotazioni medici"
+                        >
+                          Solo CUP / Import
                         </span>
                       )}
                       {c.patient_instructions && (
