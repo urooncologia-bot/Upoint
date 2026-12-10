@@ -17,7 +17,13 @@ export default function BookingFlow({
   onDone,
   onCancel,
 }) {
-  const activeClinics = clinics.filter((c) => c.active);
+  const isCupOrAdmin = ['CEO', 'Admin', 'Infermiere Master'].includes(profile?.role);
+
+  // Le prestazioni marcate "Solo importazione CUP / Accettazione" non compaiono
+  // nella griglia delle procedure selezionabili dai medici durante la visita
+  const activeClinics = clinics.filter(
+    (c) => c.active && (!c.cup_only_import || isCupOrAdmin)
+  );
 
   // Se è un controllo di un paziente già aperto, parte sempre dallo Step 1 (tutte le prestazioni)
   // e dopo la scelta salta direttamente allo Step 3 (tempistica) saltando i dati anagrafici
@@ -274,7 +280,7 @@ export default function BookingFlow({
         </button>
       </div>
 
-      {/* STEP 1: SCELTA PRESTAZIONE (TUTTE LE PRESTAZIONI ATTIVE) */}
+      {/* STEP 1: SCELTA PRESTAZIONE */}
       {step === 1 && (
         <div>
           <p className="up-muted" style={{ marginBottom: 12 }}>
