@@ -18,11 +18,12 @@ export default function BookingFlow({
   onCancel,
 }) {
   const isCupOrAdmin = ['CEO', 'Admin', 'Infermiere Master'].includes(profile?.role);
+  const allDeptActiveClinics = clinics.filter((c) => c.active);
 
   // Le prestazioni marcate "Solo importazione CUP / Accettazione" non compaiono
   // nella griglia delle procedure selezionabili dai medici durante la visita
-  const activeClinics = clinics.filter(
-    (c) => c.active && (!c.cup_only_import || isCupOrAdmin)
+  const selectableClinics = allDeptActiveClinics.filter(
+    (c) => !c.cup_only_import || isCupOrAdmin
   );
 
   // Se è un controllo di un paziente già aperto, parte sempre dallo Step 1 (tutte le prestazioni)
@@ -71,6 +72,7 @@ export default function BookingFlow({
       priorityCode,
       closures: closures || [],
       appointments: appointments || [],
+      allClinics: allDeptActiveClinics,
     });
 
     setAvailability(res);
@@ -289,7 +291,7 @@ export default function BookingFlow({
               : '1. Scegli la prestazione'}
           </p>
           <div className="priority-grid">
-            {activeClinics.map((c) => (
+            {selectableClinics.map((c) => (
               <button
                 key={c.id}
                 type="button"
