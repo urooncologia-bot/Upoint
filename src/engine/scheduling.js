@@ -81,6 +81,47 @@ function getIsoWeekday(date) {
   return day === 0 ? 7 : day;
 }
 
+// Calcola se la data è il 1°, 2°, 3°, 4° o 5° giorno della settimana del mese
+// (es. 1° lunedì del mese = 1, 3° lunedì del mese = 3)
+export function getNthWeekdayOfMonth(date) {
+  return Math.floor((date.getDate() - 1) / 7) + 1;
+}
+
+// Verifica se una data rispetta la cadenza mensile (es. [1, 3]) o quindicinale (ogni 14 giorni)
+export function matchesClinicRecurrence(clinic, dateObj) {
+  if (!clinic) return false;
+  const weekday = getIsoWeekday(dateObj);
+  if (!Array.isArray(clinic.open_days) || !clinic.open_days.includes(weekday)) {
+    return false;
+  }
+
+  // 1. Controllo cadenza quindicinale (ogni 15 giorni / ogni 2 settimane)
+  if (clinic.biweekly_anchor_date) {
+    const [ay, am, ad] = String(clinic.biweekly_anchor_date).slice(0, 10).split('-').map(Number);
+    if (ay && am && ad) {
+      const anchorUtc = Date.UTC(ay, am - 1, ad);
+      const targetUtc = Date.UTC(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+      const diffDays = Math.round((targetUtc - anchorUtc) / 86400000);
+      const mod14 = ((diffDays % 14) + 14) % 14;
+      // Consente la settimana dell'ancora (0..6 giorni di scarto nella stessa settimana)
+      // e blocca la settimana alterna (7..13)
+      if (mod14 >= 7) {
+        return false;
+      }
+    }
+  }
+
+  // 2. Controllo settimane specifiche del mese (es. 1° e 3° lunedì -> [1, 3])
+  if (Array.isArray(clinic.monthly_weeks) && clinic.monthly_weeks.length > 0) {
+    const nth = getNthWeekdayOfMonth(dateObj);
+    if (!clinic.monthly_weeks.includes(nth)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export function generateTimeSlots(startTime, endTime, durationMin) {
   const slots = [];
   const [sh, sm] = startTime.split(':').map(Number);
@@ -139,6 +180,15 @@ export function getSlotsForSpecificDate({
     };
   }
 
+  if (!matchesClinicRecurrence(clinic, dateObj)) {
+    return {
+      isOpen: false,
+      reason: 'Ambulatorio non attivo in questa settimana del mese (cadenza programmata).',
+      freeSlots: [],
+      extraTime: null,
+    };
+  }
+
   const dailySlots = generateTimeSlots(clinic.start_time, clinic.end_time, clinic.slot_duration);
   const taken = new Set(
     appointments
@@ -178,8 +228,7 @@ export function findAvailableDates({
   });
 
   const isClinicClosedOnDate = (dateObj, isoStr) => {
-    const weekday = getIsoWeekday(dateObj);
-    if (!clinic.open_days.includes(weekday)) return true;
+    if (!matchesClinicRecurrence(clinic, dateObj)) return true;
     if (closureSet.has(isoStr)) return true;
     if (isGenoaHoliday(dateObj)) return true;
     return false;
@@ -247,7 +296,7 @@ export function findAvailableDates({
   const targetOffset = priority.days;
   const inWindowRaw = [];
   let firstAvailableAfter = null;
-  const scanLimit = maxOffset + 60;
+  const scanLimit = maxOffset + 90;
 
   for (let offset = minOffset; offset <= scanLimit; offset++) {
     const d = new Date(today);
