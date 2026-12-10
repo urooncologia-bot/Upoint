@@ -268,37 +268,97 @@ export default function AdminPanel({
     if (tab === 'users') loadUsersAndStats();
   }, [tab, activeDepartmentId, canManageStructure]);
 
-  const liveConflict = useMemo(() => {
+  const { blockingConflict, preemptionNotice } = useMemo(() => {
     if (toMin(endTime) <= toMin(startTime)) {
-      return 'L’orario di fine deve essere successivo a quello di inizio.';
+      return {
+        blockingConflict: 'L’orario di fine deve essere successivo a quello di inizio.',
+        preemptionNotice: null,
+      };
     }
-    if (!roomId || !active) return null;
+    if (!roomId || !active) {
+      return { blockingConflict: null, preemptionNotice: null };
+    }
 
     const s = toMin(startTime);
     const e = toMin(endTime);
     const others = roomOccupants.filter((c) => c.id !== editId && c.active);
 
-    const myWeeks = monthlyWeeks.length > 0 ? monthlyWeeks : [1, 2, 3, 4, 5];
+    const myHasSpecific =
+      (monthlyWeeks.length > 0 && monthlyWeeks.length < 5) || isBiweekly;
+    const myWeeks =
+      monthlyWeeks.length > 0 && monthlyWeeks.length < 5 ? monthlyWeeks : [1, 2, 3, 4, 5];
+
+    const notices = [];
 
     for (const o of others) {
       const sharedDays = (o.open_days || []).filter((d) => openDays.includes(d));
       if (sharedDays.length === 0) continue;
 
+      if (!(s < toMin(o.end_time) && toMin(o.start_time) < e)) continue;
+
+      const otherHasSpecific =
+        (Array.isArray(o.monthly_weeks) &&
+          o.monthly_weeks.length > 0 &&
+          o.monthly_weeks.length < 5) ||
+        Boolean(o.biweekly_anchor_date);
+
+      // Caso 1: una è generale (es. Lun-Ven tutte le settimane) e l'altra è specifica (es. 1° e 3° lunedì)
+      // -> Nessun blocco: la specifica ha la precedenza e la generale salta in automatico quei giorni!
+      if (!myHasSpecific && otherHasSpecific) {
+        const rec = fmtRecurrenceLabel(o);
+        notices.push(
+          `Esclusione automatica attiva: nei giorni occupati da "${o.name}" (${fmtDays(sharedDays)}${
+            rec ? ` • ${rec}` : ''
+          }), questa prestazione verrà sospesa automaticamente.`
+        );
+        continue;
+      }
+
+      if (myHasSpecific && !otherHasSpecific) {
+        notices.push(
+          `Priorità stanza attiva: questa prestazione avrà la precedenza su "${o.name}" nei giorni selezionati.`
+        );
+        continue;
+      }
+
+      // Caso 2: entrambe generali o entrambe specifiche -> controlla se le settimane del mese coincidono
       const otherWeeks =
         Array.isArray(o.monthly_weeks) && o.monthly_weeks.length > 0
           ? o.monthly_weeks
           : [1, 2, 3, 4, 5];
       const sharedWeeks = otherWeeks.filter((w) => myWeeks.includes(w));
-      if (sharedWeeks.length === 0) continue;
 
-      if (s < toMin(o.end_time) && toMin(o.start_time) < e) {
+      if (sharedWeeks.length > 0) {
         const weekNote =
-          sharedWeeks.length < 5 ? ` (${sharedWeeks.map((w) => `${w}°`).join('-')} del mese)` : '';
-        return `Sovrapposizione rilevata: "${o.name}" occupa già questa stanza il ${fmtDays(sharedDays)}${weekNote} dalle ${String(o.start_time).slice(0, 5)} alle ${String(o.end_time).slice(0, 5)}.`;
+          sharedWeeks.length < 5
+            ? ` (${sharedWeeks.map((w) => `${w}°`).join('-')} del mese)`
+            : '';
+        return {
+          blockingConflict: `Sovrapposizione rilevata: "${o.name}" occupa già questa stanza il ${fmtDays(
+            sharedDays
+          )}${weekNote} dalle ${String(o.start_time).slice(0, 5)} alle ${String(
+            o.end_time
+          ).slice(0, 5)}.`,
+          preemptionNotice: null,
+        };
       }
     }
-    return null;
-  }, [roomId, active, startTime, endTime, openDays, monthlyWeeks, roomOccupants, editId]);
+
+    return {
+      blockingConflict: null,
+      preemptionNotice: notices.length > 0 ? notices.join(' ') : null,
+    };
+  }, [
+    roomId,
+    active,
+    startTime,
+    endTime,
+    openDays,
+    monthlyWeeks,
+    isBiweekly,
+    roomOccupants,
+    editId,
+  ]);
 
   async function createDepartment(e) {
     e.preventDefault();
@@ -508,7 +568,7 @@ export default function AdminPanel({
     if (!canManageStructure) return;
     setMsg('');
     setSaveErr('');
-    if (liveConflict) return setSaveErr(liveConflict);
+    if (blockingConflict) return setSaveErr(blockingConflict);
 
     const normalizedWeeks =
       monthlyWeeks.length > 0 && monthlyWeeks.length < 5
@@ -1724,8 +1784,22 @@ export default function AdminPanel({
                 Ambulatorio attivo
               </label>
 
-              {liveConflict && <div className="up-alert error">{liveConflict}</div>}
-              {!liveConflict && saveErr && <div className="up-alert error">{saveErr}</div>}
+              {blockingConflict && <div className="up-alert error">{blockingConflict}</div>}
+              {!blockingConflict && preemptionNotice && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'rgba(250, 204, 21, 0.1)',
+                    border: '1px solid rgba(250, 204, 21, 0.45)',
+                    color: '#fde047',
+                    fontSize: 12.5,
+                  }}
+                >
+                  {preemptionNotice}
+                </div>
+              )}
+              {!blockingConflict && saveErr && <div className="up-alert error">{saveErr}</div>}
               {msg && <div className="up-alert success">{msg}</div>}
 
               <div style={{ display: 'flex', gap: 8 }}>
@@ -1738,7 +1812,7 @@ export default function AdminPanel({
                   type="submit"
                   className="up-btn primary"
                   style={{ flex: 1 }}
-                  disabled={!!liveConflict}
+                  disabled={!!blockingConflict}
                 >
                   {editId ? 'Salva modifiche' : 'Crea Ambulatorio'}
                 </button>
