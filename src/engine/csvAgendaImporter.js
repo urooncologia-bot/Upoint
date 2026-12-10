@@ -1,5 +1,20 @@
 import * as XLSX from 'xlsx';
 
+const ITALIAN_MONTHS = {
+  gennaio: '01',
+  febbraio: '02',
+  marzo: '03',
+  aprile: '04',
+  maggio: '05',
+  giugno: '06',
+  luglio: '07',
+  agosto: '08',
+  settembre: '09',
+  ottobre: '10',
+  novembre: '11',
+  dicembre: '12',
+};
+
 function normalizeHeader(str) {
   return String(str || '')
     .replace(/^\uFEFF/, '')
@@ -21,7 +36,6 @@ function normalizeMatchText(str) {
 function parseDateFlexible(rawVal) {
   if (!rawVal && rawVal !== 0) return null;
 
-  // Numero seriale data Excel
   if (typeof rawVal === 'number' && rawVal > 20000 && rawVal < 90000) {
     const utcDays = Math.floor(rawVal - 25569);
     const d = new Date(utcDays * 86400 * 1000);
@@ -36,17 +50,14 @@ function parseDateFlexible(rawVal) {
   const s = String(rawVal).trim();
   if (!s) return null;
 
-  // Estrae solo la parte data se presente "11/12/2026 08:00"
   const datePart = s.split(/\s+/)[0];
 
-  // YYYY-MM-DD o YYYY/MM/DD
   const isoMatch = datePart.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
   if (isoMatch) {
     const [, y, m, d] = isoMatch;
     return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
   }
 
-  // DD/MM/YYYY o DD-MM-YYYY o DD.MM.YYYY
   const itMatch = datePart.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
   if (itMatch) {
     const [, d, m, y] = itMatch;
@@ -56,10 +67,41 @@ function parseDateFlexible(rawVal) {
   return null;
 }
 
+function parseItalianBannerDate(matrix, sheetName, fallbackYear) {
+  // Cerca nelle prime 4 righe una stringa tipo "MARTEDÌ 01 DICEMBRE 2026"
+  for (let r = 0; r < Math.min(matrix.length, 4); r += 1) {
+    for (const cell of matrix[r] || []) {
+      const txt = normalizeMatchText(cell);
+      if (!txt) continue;
+      const m = txt.match(/(\d{1,2})\s+([a-z]+)\s+(\d{4})/);
+      if (m && ITALIAN_MONTHS[m[2]]) {
+        const dd = m[1].padStart(2, '0');
+        const mm = ITALIAN_MONTHS[m[2]];
+        const yyyy = m[3];
+        return `${yyyy}-${mm}-${dd}`;
+      }
+    }
+  }
+
+  // Fallback dal nome foglio tipo "01-12" o "01/12"
+  const sm = String(sheetName || '').trim().match(/^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2,4}))?$/);
+  if (sm) {
+    const dd = sm[1].padStart(2, '0');
+    const mm = sm[2].padStart(2, '0');
+    const yr = sm[3]
+      ? sm[3].length === 2
+        ? `20${sm[3]}`
+        : sm[3]
+      : String(fallbackYear || new Date().getFullYear());
+    return `${yr}-${mm}-${dd}`;
+  }
+
+  return null;
+}
+
 function parseTimeFlexible(rawVal) {
   if (!rawVal && rawVal !== 0) return null;
 
-  // Frazione di giorno Excel (es. 0.33333 -> 08:00)
   if (typeof rawVal === 'number' && rawVal >= 0 && rawVal < 1) {
     const totalMinutes = Math.round(rawVal * 24 * 60);
     const hh = String(Math.floor(totalMinutes / 60) % 24).padStart(2, '0');
@@ -70,7 +112,6 @@ function parseTimeFlexible(rawVal) {
   const s = String(rawVal).trim();
   if (!s) return null;
 
-  // Cerca HH:MM o HH.MM ovunque nella stringa (anche dopo una data)
   const timeMatch = s.match(/(?:^|\s)(\d{1,2})[:.](\d{2})(?::(\d{2}))?$/);
   if (timeMatch) {
     const hh = String(Number(timeMatch[1])).padStart(2, '0');
@@ -83,17 +124,28 @@ function parseTimeFlexible(rawVal) {
   return null;
 }
 
-function resolveClinicMatch(rawClinicName, rawRoomName, activeClinics, fallbackClinicId) {
+function extractColumnBaseKey(colHeader) {
+  const clean = String(colHeader || '').trim().replace(/\s+/g, ' ');
+  const m = clean.match(/^(AMB\s*(?:\d+|EMA|[A-Z]{2,5}))/i);
+  if (m) return m[1].toUpperCase().replace(/\s+/g, ' ');
+  return clean.toUpperCase();
+}
+
+function resolveClinicMatch(rawClinicName, rawRoomName, activeClinics, fallbackClinicId, columnMapping = {}) {
+  const baseKey = extractColumnBaseKey(rawClinicName);
+  if (baseKey && columnMapping[baseKey]) {
+    const mapped = activeClinics.find((c) => c.id === columnMapping[baseKey]);
+    if (mapped) return mapped;
+  }
+
   const normClinic = normalizeMatchText(rawClinicName);
   const normRoom = normalizeMatchText(rawRoomName);
 
-  // 1. Corrispondenza esatta sul nome della prestazione
   if (normClinic) {
     const exact = activeClinics.find((c) => normalizeMatchText(c.name) === normClinic);
     if (exact) return exact;
   }
 
-  // 2. Corrispondenza specifica per tracciato AOM "VISITA UROLOGICA" -> "Prime Visite Urologiche"
   if (normClinic.includes('visita urologica') || normRoom.includes('vs06 019')) {
     const primeVisite = activeClinics.find((c) => {
       const cn = normalizeMatchText(c.name);
@@ -106,7 +158,6 @@ function resolveClinicMatch(rawClinicName, rawRoomName, activeClinics, fallbackC
     if (primeVisite) return primeVisite;
   }
 
-  // 3. Corrispondenza parziale sul nome prestazione o nome stanza
   if (normClinic) {
     const partial = activeClinics.find((c) => {
       const cn = normalizeMatchText(c.name);
@@ -123,7 +174,6 @@ function resolveClinicMatch(rawClinicName, rawRoomName, activeClinics, fallbackC
     if (byRoom) return byRoom;
   }
 
-  // 4. Fallback selezionato dall'utente
   if (fallbackClinicId) {
     return activeClinics.find((c) => c.id === fallbackClinicId) || null;
   }
@@ -156,12 +206,238 @@ function splitCsvLine(line, delimiter) {
   return result;
 }
 
+function parseGridPatientCell(rawText, defaultTime) {
+  const original = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!original) return null;
+
+  // Ignora segnaposto CUP / chiusure / note di blocco
+  const upperCheck = original.toUpperCase();
+  if (/^CUP(\s*\d+)?$/i.test(upperCheck) || upperCheck === 'CHIUSO' || upperCheck === 'LIBERO') {
+    return null;
+  }
+
+  let working = original;
+  const extractedNotes = [];
+  let overrideTime = null;
+
+  // Estrae eventuali orari indicati nella cella (es. "ore 9", "h11", "h 10.30")
+  working = working.replace(/\b(?:ore|h)\s*(\d{1,2})(?:[:.](\d{2}))?\b/gi, (_, h, m) => {
+    const hh = String(Number(h)).padStart(2, '0');
+    const mm = m ? String(Number(m)).padStart(2, '0') : '00';
+    if (Number(hh) <= 23 && Number(mm) <= 59) {
+      overrideTime = `${hh}:${mm}:00`;
+    }
+    return ' ';
+  });
+
+  // Estrae annotazioni tra parentesi es. "(f)", "(F)", "(rinv )", "(CRO)", "(ma)"
+  working = working.replace(/\(([^)]+)\)/g, (_, inside) => {
+    const cleanInside = inside.trim();
+    if (cleanInside) extractedNotes.push(cleanInside);
+    return ' ';
+  });
+
+  // Estrae diciture cliniche ricorrenti come "1 vis", "I VIS", "controllo emo", "da refer"
+  const clinicalPatterns = [
+    /\b(?:1|I)\s*VIS(?:ITA)?\b/gi,
+    /\bLLC\b/gi,
+    /\bcontrollo\s+emo\b/gi,
+    /\bda\s+refer(?:tare)?\b/gi,
+  ];
+  clinicalPatterns.forEach((rx) => {
+    working = working.replace(rx, (match) => {
+      extractedNotes.push(match.trim());
+      return ' ';
+    });
+  });
+
+  // Rimuove eventuali numeri isolati a fine stringa (es. "boschetti eleonora 9")
+  working = working.replace(/\s+\d{1,2}$/, '').replace(/\s+/g, ' ').trim();
+  if (!working || working === '?') return null;
+
+  // Se la cella contiene due pazienti separati da "/" (es. "doria elio /Paolilla giulio")
+  const subEntries = working
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  return subEntries.map((personStr) => {
+    const cleanPerson = personStr.replace(/\?/g, '').trim();
+    const tokens = cleanPerson.split(/\s+/).filter(Boolean);
+    let lastName = cleanPerson;
+    let firstName = '-';
+
+    if (tokens.length >= 2) {
+      // Se ci sono parole tutte in MAIUSCOLO all'inizio (es. "GULLOTTO MARIA ROSA" o "PARODI PIERLUIGI")
+      const upperTokens = [];
+      let idx = 0;
+      while (idx < tokens.length && tokens[idx] === tokens[idx].toUpperCase() && /[A-ZÀÈÉÌÒÙ]/.test(tokens[idx])) {
+        upperTokens.push(tokens[idx]);
+        idx += 1;
+      }
+
+      if (upperTokens.length === 1 && tokens.length >= 2) {
+        lastName = upperTokens[0];
+        firstName = tokens.slice(1).join(' ');
+      } else if (upperTokens.length >= 2 && idx === tokens.length) {
+        // Tutto maiuscolo: prima parola = Cognome, resto = Nome
+        lastName = tokens[0];
+        firstName = tokens.slice(1).join(' ');
+      } else {
+        lastName = tokens[0];
+        firstName = tokens.slice(1).join(' ');
+      }
+    }
+
+    return {
+      lastName: lastName.toUpperCase(),
+      firstName,
+      appointmentTime: overrideTime || defaultTime,
+      notes: extractedNotes.join(' • ') || null,
+    };
+  });
+}
+
+function findGridHeaderRow(matrix) {
+  for (let i = 0; i < Math.min(matrix.length, 10); i += 1) {
+    const rowCells = matrix[i] || [];
+    const firstNorm = normalizeHeader(rowCells[0]);
+    if (firstNorm === 'orario' || firstNorm === 'ora') {
+      const hasAmbCols = rowCells.slice(1).some((c) => String(c ?? '').trim() !== '');
+      if (hasAmbCols) return i;
+    }
+  }
+  return -1;
+}
+
+function parseMonthlyGridWorkbook(workbook, activeClinics, fallbackClinicId, options = {}) {
+  const { selectedSheet = 'ALL', columnMapping = {} } = options;
+  const yearMatch = String(options.fileName || '').match(/(20\d{2})/);
+  const fallbackYear = yearMatch ? Number(yearMatch[1]) : new Date().getFullYear();
+
+  const discoveredColumnsMap = new Map();
+  const sheetNames = workbook.SheetNames || [];
+  const allRows = [];
+  let lineCounter = 0;
+
+  for (const sName of sheetNames) {
+    const ws = workbook.Sheets[sName];
+    const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+    const headerIdx = findGridHeaderRow(matrix);
+    if (headerIdx === -1) continue;
+
+    const headerRow = matrix[headerIdx] || [];
+    const sheetDateISO = parseItalianBannerDate(matrix, sName, fallbackYear);
+
+    // Registra tutte le colonne ambulatoriali presenti nel foglio
+    for (let c = 1; c < headerRow.length; c += 1) {
+      const rawColHeader = String(headerRow[c] ?? '').trim();
+      if (!rawColHeader) continue;
+      const baseKey = extractColumnBaseKey(rawColHeader);
+      if (!discoveredColumnsMap.has(baseKey)) {
+        const autoClinic = resolveClinicMatch(rawColHeader, rawColHeader, activeClinics, '');
+        discoveredColumnsMap.set(baseKey, {
+          key: baseKey,
+          sampleLabel: rawColHeader.replace(/\s+/g, ' '),
+          autoClinicId: autoClinic?.id || '',
+        });
+      }
+    }
+
+    if (selectedSheet !== 'ALL' && sName !== selectedSheet) continue;
+
+    // Estrae eventuali note/consegne a fondo foglio
+    let doctorInfo = '';
+    for (let r = 0; r < headerIdx; r += 1) {
+      const rowTxt = (matrix[r] || []).map((x) => String(x ?? '').trim()).filter(Boolean).join(' ');
+      if (rowTxt.toLowerCase().includes('medico di dh')) {
+        doctorInfo = rowTxt;
+      }
+    }
+
+    for (let r = headerIdx + 1; r < matrix.length; r += 1) {
+      const row = matrix[r] || [];
+      const firstCellNorm = normalizeHeader(row[0]);
+      if (firstCellNorm.startsWith('note')) break;
+
+      const slotTime = parseTimeFlexible(row[0]);
+      if (!slotTime) continue;
+
+      for (let c = 1; c < headerRow.length; c += 1) {
+        const rawColHeader = String(headerRow[c] ?? '').trim();
+        if (!rawColHeader) continue;
+
+        const cellVal = String(row[c] ?? '').trim();
+        if (!cellVal) continue;
+
+        const parsedPeople = parseGridPatientCell(cellVal, slotTime);
+        if (!parsedPeople || parsedPeople.length === 0) continue;
+
+        const matchedClinic = resolveClinicMatch(
+          rawColHeader,
+          rawColHeader,
+          activeClinics,
+          fallbackClinicId,
+          columnMapping
+        );
+
+        const colCleanLabel = rawColHeader.replace(/\s+/g, ' ');
+
+        for (const person of parsedPeople) {
+          lineCounter += 1;
+          const errors = [];
+          if (!sheetDateISO) {
+            errors.push(`Data non riconosciuta nel foglio "${sName}"`);
+          }
+          if (!matchedClinic) {
+            errors.push(
+              `Colonna "${colCleanLabel}" non associata (mappala qui sopra o scegli un ambulatorio predefinito)`
+            );
+          }
+
+          const noteParts = [`Foglio ${sName} • ${colCleanLabel}`];
+          if (person.notes) noteParts.push(person.notes);
+          if (doctorInfo && doctorInfo.length > 22) noteParts.push(doctorInfo);
+
+          allRows.push({
+            lineNum: lineCounter,
+            sheetName: sName,
+            columnKey: extractColumnBaseKey(rawColHeader),
+            valid: errors.length === 0,
+            errors,
+            warnings: [],
+            appointmentDate: sheetDateISO,
+            appointmentTime: person.appointmentTime,
+            clinicId: matchedClinic?.id || null,
+            clinicName: matchedClinic?.name || colCleanLabel,
+            lastName: person.lastName,
+            firstName: person.firstName,
+            dob: null,
+            phone: null,
+            notes: noteParts.join(' • '),
+            missingImpegnativa: false,
+            arrivalNumber: null,
+            visitStatus: 'expected',
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    rows: allRows,
+    error: allRows.length === 0 ? 'Nessun paziente trovato nei fogli selezionati.' : null,
+    isMonthlyGrid: true,
+    sheetNames,
+    discoveredColumns: Array.from(discoveredColumnsMap.values()),
+  };
+}
+
 function normalizeMatrixRows(matrix, activeClinics, fallbackClinicId) {
   if (!matrix || matrix.length === 0) {
     return { rows: [], error: 'Il file selezionato è vuoto.' };
   }
 
-  // Cerca la riga di intestazione nelle prime 10 righe (utile perché AOM ha titoli nelle prime righe)
   let headerRowIdx = -1;
   let colMap = {};
 
@@ -200,7 +476,7 @@ function normalizeMatrixRows(matrix, activeClinics, fallbackClinicId) {
     return {
       rows: [],
       error:
-        'Intestazioni non riconosciute. Assicurati di caricare un file .xls/.xlsx esportato da AOM oppure un CSV con colonne Data, Ora, Cognome, Nome.',
+        'Intestazioni non riconosciute. Carica un file .xls/.xlsx esportato da AOM, il planning mensile ambulatori oppure un CSV con colonne Data, Ora, Cognome, Nome.',
     };
   }
 
@@ -214,7 +490,6 @@ function normalizeMatrixRows(matrix, activeClinics, fallbackClinicId) {
     const rawLast = colMap.lastName !== undefined ? String(cells[colMap.lastName] ?? '').trim() : '';
     const rawFirst = colMap.firstName !== undefined ? String(cells[colMap.firstName] ?? '').trim() : '';
 
-    // Salta eventuali righe di riepilogo/totale a fondo foglio Excel
     if (!rawLast && !rawFirst) continue;
     if (normalizeHeader(rawLast).startsWith('totale')) continue;
 
@@ -293,7 +568,7 @@ function normalizeMatrixRows(matrix, activeClinics, fallbackClinicId) {
     });
   }
 
-  return { rows: parsed, error: null };
+  return { rows: parsed, error: null, isMonthlyGrid: false, sheetNames: [], discoveredColumns: [] };
 }
 
 export function parseAgendaCsvText(text, activeClinics = [], fallbackClinicId = '') {
@@ -312,16 +587,27 @@ export function parseAgendaCsvText(text, activeClinics = [], fallbackClinicId = 
   return normalizeMatrixRows(matrix, activeClinics, fallbackClinicId);
 }
 
-export function parseAgendaWorkbookBuffer(arrayBuffer, activeClinics = [], fallbackClinicId = '') {
+export function parseAgendaWorkbookBuffer(
+  arrayBuffer,
+  activeClinics = [],
+  fallbackClinicId = '',
+  options = {}
+) {
   try {
     const workbook = XLSX.read(arrayBuffer, { type: 'array' });
     const firstSheetName = workbook.SheetNames[0];
     if (!firstSheetName) {
       return { rows: [], error: 'Nessun foglio trovato nel file Excel.' };
     }
-    const worksheet = workbook.Sheets[firstSheetName];
-    const matrix = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
-    return normalizeMatrixRows(matrix, activeClinics, fallbackClinicId);
+    const firstSheet = workbook.Sheets[firstSheetName];
+    const firstMatrix = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
+
+    // Rileva se è un planning mensile a griglia oraria (colonna "Orario" + colonne AMB...)
+    if (findGridHeaderRow(firstMatrix) !== -1) {
+      return parseMonthlyGridWorkbook(workbook, activeClinics, fallbackClinicId, options);
+    }
+
+    return normalizeMatrixRows(firstMatrix, activeClinics, fallbackClinicId);
   } catch (err) {
     return {
       rows: [],
