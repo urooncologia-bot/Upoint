@@ -6,6 +6,7 @@ import {
   generateTimeSlots,
   isGenoaHoliday,
   matchesClinicRecurrence,
+  getRoomPreemptingClinic,
 } from '../engine/scheduling';
 import RescheduleModal from './RescheduleModal';
 
@@ -230,7 +231,11 @@ export default function DayOverview({ mode = 'today', clinics, onOpenClinicAtDat
             const list = apptsByClinic[clinic.id] || [];
             const isWeekdayMatch = (clinic.open_days || []).includes(weekday);
             const isRecurrenceMatch = !isHolidayGenoa && matchesClinicRecurrence(clinic, activeDateObj);
-            const isOpenDay = isWeekdayMatch && isRecurrenceMatch;
+            const preemptedBy =
+              isWeekdayMatch && isRecurrenceMatch
+                ? getRoomPreemptingClinic(clinic, activeDateObj, activeClinics)
+                : null;
+            const isOpenDay = isWeekdayMatch && isRecurrenceMatch && !preemptedBy;
             const closureReason = isHolidayGenoa
               ? 'Festività / Santo Patrono Genova'
               : closureByClinic[clinic.id];
@@ -260,6 +265,8 @@ export default function DayOverview({ mode = 'today', clinics, onOpenClinicAtDat
                         ? 'Non attivo in questo giorno'
                         : !isRecurrenceMatch
                         ? 'Non attivo in questa settimana (cadenza programmata)'
+                        : preemptedBy
+                        ? `Stanza riservata a "${preemptedBy.name}" in questa data`
                         : `${clinic.start_time.slice(0, 5)}–${clinic.end_time.slice(0, 5)} • ${list.length} prenotati / ${freeSlots} liberi`}
                     </div>
                   </div>
@@ -270,7 +277,7 @@ export default function DayOverview({ mode = 'today', clinics, onOpenClinicAtDat
                         <span className="tag extra">Chiuso</span>
                       ) : !isOpenDay ? (
                         <span className="tag" style={{ background: '#27272a', color: '#a1a1aa' }}>
-                          Non previsto
+                          {preemptedBy ? 'Sospeso' : 'Non previsto'}
                         </span>
                       ) : freeSlots === 0 ? (
                         <span className="tag warn">Pieno ({list.length})</span>
