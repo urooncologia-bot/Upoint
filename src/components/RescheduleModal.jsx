@@ -66,6 +66,7 @@ export default function RescheduleModal({
       dateISO: newDate,
       closures: closures || [],
       appointments: appts || [],
+      allClinics: activeClinics,
     });
 
     setSlotStatus(res);
@@ -124,6 +125,8 @@ export default function RescheduleModal({
       newTime: chosenTime,
       notes: appointment.notes || '',
       isExtra: chosenIsExtra,
+      patientInstructions: selectedClinic.patient_instructions || '',
+      bookingContactInfo: selectedClinic.booking_contact_info || '',
     });
   }
 
@@ -241,6 +244,8 @@ export default function RescheduleModal({
                     appointmentDateISO: successReceipt.newDateISO,
                     appointmentTime: successReceipt.newTime,
                     notes: successReceipt.notes,
+                    patientInstructions: successReceipt.patientInstructions,
+                    bookingContactInfo: successReceipt.bookingContactInfo,
                   })
                 }
               >
