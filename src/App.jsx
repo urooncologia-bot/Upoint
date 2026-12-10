@@ -258,7 +258,7 @@ export default function App() {
     setAllDepartments(allList);
 
     let allowed = [];
-    if (currentProfile.role === 'CEO') {
+    if (currentProfile.role === 'CEO' || currentProfile.role === 'Admin') {
       allowed = allList;
     } else {
       const allowedIds = new Set();
@@ -346,7 +346,7 @@ export default function App() {
 
   async function loadMyAlerts() {
     if (!profile) return;
-    const isCEOUser = profile.role === 'CEO';
+    const isCEOUser = profile.role === 'CEO' || profile.role === 'Admin';
     const isPrimarioUser = Boolean(profile.can_efficiency) && !isCEOUser;
 
     const { data: mine } = await supabase
@@ -614,7 +614,7 @@ export default function App() {
     ['Infermiere', 'Infermiere Master'].includes(profile.role);
   const isDoctorRole = ['CEO', 'Admin', 'Medico Master', 'Medico'].includes(profile.role);
 
-  // Importazione CSV riservata esclusivamente agli utenti Master (Admin/CEO, Medico Master, Infermiere Master)
+  // Importazione CSV abilitata per Admin/CEO, Medico Master e Infermiere Master
   const canImportCsv = ['CEO', 'Admin', 'Medico Master', 'Infermiere Master'].includes(profile.role);
 
   const canManageClinics =
@@ -701,6 +701,7 @@ export default function App() {
   ).length;
 
   const isAgendaActive = activeTab === 'agenda' && !selectedRoom && !bookingContext;
+  const isCsvActive = activeTab === 'import_csv' && !selectedRoom && !bookingContext;
 
   return (
     <div className="up-shell">
@@ -829,7 +830,7 @@ export default function App() {
           )}
         </div>
 
-        {/* DESTRA: Cerca Paziente, + Prenota, Agenda, Importa CSV (solo Master), Icone Tablet/PC e Profilo */}
+        {/* DESTRA: Cerca Paziente, + Prenota, Agenda, Importa CSV, Icone Tablet/PC e Profilo */}
         <div className="up-topbar-right">
           <button
             type="button"
@@ -893,22 +894,31 @@ export default function App() {
             <span>Agenda</span>
           </button>
 
-          {/* Importa CSV da vecchio gestionale — SOLO Utenti Master (PC/Tablet) */}
+          {/* Importa CSV da vecchio gestionale — Visibile su tutti gli schermi per Utenti Master */}
           {canImportCsv && (
             <button
               type="button"
-              className={`up-icon-btn desktop-tablet-only ${
-                activeTab === 'import_csv' && !selectedRoom && !bookingContext ? 'active' : ''
-              }`}
+              className={`up-btn ${isCsvActive ? 'gold' : 'outline'}`}
+              style={{
+                padding: '7px 11px',
+                fontSize: 13,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                borderColor: isCsvActive ? '#facc15' : 'rgba(250, 204, 21, 0.5)',
+                color: isCsvActive ? '#09090b' : '#fde047',
+              }}
               onClick={() => openTab('import_csv')}
-              title="Importa Agenda da CSV (Solo Master)"
+              title="Importa Agenda da CSV"
               aria-label="Importa Agenda CSV"
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                 <polyline points="17 8 12 3 7 8" />
                 <line x1="12" y1="3" x2="12" y2="15" />
               </svg>
+              <span>Importa CSV</span>
             </button>
           )}
 
@@ -990,7 +1000,7 @@ export default function App() {
       {/* CONTENUTO PRINCIPALE */}
       <main className="up-main">
         {isAwayFromHome && (
-          <div className="up-back-strip">
+          <div className="up-back-strip" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="up-back-rooms-btn"
@@ -998,6 +1008,22 @@ export default function App() {
             >
               ← Stanze
             </button>
+
+            {isAgendaActive && canImportCsv && (
+              <button
+                type="button"
+                className="up-btn outline"
+                style={{
+                  padding: '6px 12px',
+                  fontSize: 13,
+                  borderColor: 'rgba(250, 204, 21, 0.55)',
+                  color: '#fde047',
+                }}
+                onClick={() => openTab('import_csv')}
+              >
+                📥 Importa Agenda da CSV
+              </button>
+            )}
           </div>
         )}
 
